@@ -2,15 +2,13 @@
 
 A minimal Android companion plug-in prototype for the GitHub pre-release of Termux. It launches Termux and its optional feature splits, and manages a set of APK splits for the companion app itself.
 
-The Android application ID is `com.termux.multisplit`; the shared Android user ID remains `com.termux` for Termux plug-in compatibility. Because the earlier `v0.1.0` release used a different application ID (`com.termux.agentlauncher`), Android treats it as a separate app, not an in-place update. The old releases have been removed; install the current release cleanly.
+The Android application ID is `com.termux.multisplit`; the shared Android user ID remains `com.termux` for Termux plug-in compatibility.
 
 ## Target and signing
 
-The target is the Termux GitHub pre-release **v0.119.0-beta.3**. Because a Termux plug-in shares the `com.termux` Android user ID, Android requires the plug-in and Termux to have matching signing certificates. The beta APKs are GitHub debug builds signed with Termux's community/test key.
+The target is the Termux GitHub pre-release **v0.119.0-beta.3**. Because a Termux plug-in shares the `com.termux` Android user ID, Android requires the plug-in and Termux to have matching signing certificates. The beta APKs are GitHub debug builds signed with Termux's community/test key. Termux explicitly labels this key untrusted: use it only for local testing with a matching GitHub debug/pre-release Termux build. It is not an official release key. Do not mix this APK with F-Droid, Play Store, or other differently signed Termux installations. Do not uninstall an existing Termux installation to test this without backing up its data first.
 
-The GitHub Actions workflow fetches the pinned Termux beta test keystore from the Termux tag and signs with it. For in-app builds, choose a signing key from the **App Build** menu; the keystore is not bundled in the APK. Termux explicitly labels this key untrusted: use it only for local testing with a matching GitHub debug/pre-release Termux build. It is not an official release key. Do not mix this APK with F-Droid, Play Store, or other differently signed Termux installations. Do not uninstall an existing Termux installation to test this without backing up its data first.
-
-The checked-in app uses the legacy shared-user-ID pattern from current Termux plug-ins. Android deprecates shared user IDs; this is a compatibility prototype, not an endorsement for a production app.
+The app uses the legacy shared-user-ID pattern from current Termux plug-ins.
 
 ## Build
 
@@ -28,7 +26,7 @@ For local signed builds that need to install beside the beta, obtain `testkey_un
 
 1. Install Termux v0.119.0-beta.3 from the [official GitHub pre-release](https://github.com/termux/termux-app/releases/tag/v0.119.0-beta.3), if that is the intended test environment.
 2. Download the release asset `Termux-MultiSplit-v1.0.0.apk` (the base APK) and install it, or download the APK-set ZIP for the full split package set. Confirm Android's installer prompt.
-3. Launch **Termux:MultiSplit**. The base app uses a pure-black theme with a centered **MultiSplit** title. The top-left menu icon opens the split-management sidebar, and the terminal icon in the top-right launches Termux. Use **Install/Update Splits** in the sidebar to add `feature_counter.apk`, `feature_webdroid.apk`, `feature_app_build.apk`, `feature_shizuku.apk`, or any capability split. Installed features appear as rounded-square tiles in a four-column grid on the **Home** tab. The bottom navigation has **Home**, **Tools**, **Splits**, and **Settings** tabs: **Tools** hosts the permission dashboard, while **Splits** and **Settings** are placeholders for now. **Splits Info** in the sidebar lists only installed splits; each split's title, description, and version are read from that split APK itself.
+3. Launch **Termux:MultiSplit**. The base app uses a pure-black theme. The top-left menu icon opens the split-management sidebar, and the terminal icon in the top-right launches Termux. Use **Install/Update Splits** in the sidebar to add `feature_counter.apk`, `feature_webdroid.apk`, `feature_app_build.apk`, `feature_shizuku.apk`, or any capability split. Installed features appear as rounded-square tiles in a four-column grid on the **Home** tab. The bottom navigation has **Home**, **Tools**, **Splits**, and **Settings** tabs: **Tools** hosts the permission dashboard, while **Splits** and **Settings** are placeholders for now. **Splits Info** in the sidebar lists only installed splits; each split's title, description, and version are read from that split APK itself.
 
 ## App Build split
 
