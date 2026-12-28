@@ -67,7 +67,7 @@ public final class MaterialIconsActivity extends Activity {
     private static final String PREF_REPO = "repo_path";
     private static final String PREF_MODULE = "module_path";
     private static final String TERMUX_HOME = "/data/data/com.termux/files/home";
-    private static final String DEFAULT_REPO = TERMUX_HOME + "/termux-agent-launcher-prototype";
+    private static final String DEFAULT_REPO = TERMUX_HOME + "/termux-multisplit";
 
     private static final int BACKGROUND = Color.parseColor("#121212");
     private static final int SURFACE = Color.parseColor("#1A1A1A");

@@ -51,7 +51,7 @@ public final class AssetStudioActivity extends Activity {
     private static final String APP_BUILD_PREFS = "app_build_prefs";
     private static final String APP_BUILD_REPO = "repo_path";
     private static final String TERMUX_HOME = "/data/data/com.termux/files/home";
-    private static final String DEFAULT_REPO = TERMUX_HOME + "/termux-agent-launcher-prototype";
+    private static final String DEFAULT_REPO = TERMUX_HOME + "/termux-multisplit";
     private static final String SPLIT_LAB_REPO = TERMUX_HOME + "/workspace/split-lab";
 
     private static final int REQUEST_IMAGE = 3001;

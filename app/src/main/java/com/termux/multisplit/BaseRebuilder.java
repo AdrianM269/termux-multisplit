@@ -69,14 +69,12 @@ final class BaseRebuilder {
     private static final String PREF_REPO = "repo_path";
     private static final String TERMUX_HOME = "/data/data/com.termux/files/home";
     private static final String TERMUX_PREFIX = "/data/data/com.termux/files/usr";
-    private static final String DEFAULT_REPO = TERMUX_HOME + "/termux-agent-launcher-prototype";
+    private static final String DEFAULT_REPO = TERMUX_HOME + "/termux-multisplit";
     private static final String LOCAL_ENV = ".config/opencode/skills/termux-multisplit/local.env";
 
     private static final Pattern VALID_PERMISSION = Pattern.compile("[A-Za-z0-9_.]+");
     private static final Pattern MANIFEST_PERMISSION_TAG =
         Pattern.compile("(?s)<uses-permission(?:-sdk-23)?\\b[^>]*>");
-    private static final Pattern MANIFEST_FEATURE_TAG =
-        Pattern.compile("(?s)<uses-feature\\b[^>]*>");
     private static final Pattern EXCESS_BLANK_LINES =
         Pattern.compile("\\n(?:[ \\t]*\\n){2,}");
     private static final Pattern ANDROID_NAME_ATTRIBUTE =
@@ -334,12 +332,6 @@ final class BaseRebuilder {
             declared.add(permission);
             added.add(permission);
         }
-        if (declared.contains("android.permission.NFC")
-            && !hasAndroidName(text, "android.hardware.nfc")) {
-            additions.append("    <uses-feature android:name=\"android.hardware.nfc\" ")
-                .append("android:required=\"false\" />\n");
-        }
-
         if (additions.length() == 0) {
             return new ArrayList<>();
         }
@@ -396,49 +388,9 @@ final class BaseRebuilder {
         updated.append(text, last, text.length());
         text = updated.toString();
 
-        if (removed.contains("android.permission.NFC") && !declaresPermission(text,
-            "android.permission.NFC")) {
-            text = removeOptionalNfcFeature(text);
-        }
         text = EXCESS_BLANK_LINES.matcher(text).replaceAll("\n\n");
         writeText(manifestFile, text);
         return new ArrayList<>(removed);
-    }
-
-    private static boolean declaresPermission(String text, String permission) {
-        Matcher matcher = MANIFEST_PERMISSION_TAG.matcher(text);
-        while (matcher.find()) {
-            Matcher nameMatcher = ANDROID_NAME_ATTRIBUTE.matcher(matcher.group());
-            if (nameMatcher.find() && permission.equals(nameMatcher.group(1))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static String removeOptionalNfcFeature(String text) {
-        StringBuilder updated = new StringBuilder();
-        Matcher matcher = MANIFEST_FEATURE_TAG.matcher(text);
-        int last = 0;
-        boolean changed = false;
-        while (matcher.find()) {
-            String tag = matcher.group();
-            Matcher nameMatcher = ANDROID_NAME_ATTRIBUTE.matcher(tag);
-            if (!nameMatcher.find()
-                || !"android.hardware.nfc".equals(nameMatcher.group(1))
-                || !tag.contains("android:required=\"false\"")) {
-                continue;
-            }
-            int[] range = removalRange(text, matcher.start(), matcher.end());
-            updated.append(text, last, range[0]);
-            last = range[1];
-            changed = true;
-        }
-        if (!changed) {
-            return text;
-        }
-        updated.append(text, last, text.length());
-        return updated.toString();
     }
 
     /** Removes a tag's whole line when it is alone on the line, otherwise just the tag. */
@@ -466,16 +418,6 @@ final class BaseRebuilder {
             lineEnd++;
         }
         return new int[]{lineStart, lineEnd};
-    }
-
-    private static boolean hasAndroidName(CharSequence text, String name) {
-        Matcher matcher = ANDROID_NAME_ATTRIBUTE.matcher(text);
-        while (matcher.find()) {
-            if (name.equals(matcher.group(1))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static File findRepo(Context context) {

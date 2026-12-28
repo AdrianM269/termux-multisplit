@@ -9,7 +9,7 @@ Use this skill when working on the Termux:MultiSplit Android project: changing a
 
 ## Project facts
 
-- Repo: `~/termux-agent-launcher-prototype` (origin `https://github.com/AdrianM269/termux-multisplit`, branch `main`).
+- Repo: `~/termux-multisplit` (origin `https://github.com/AdrianM269/termux-multisplit`, branch `main`).
 - App ID: `com.termux.multisplit`; shared Android user ID: `com.termux`.
 - Target test environment: Android 17 (SDK 37), arm64-v8a, Termux v0.119.0-beta.3 from GitHub.
 - Build config: `compileSdk 35`, `minSdk 24`, `targetSdk 28`; JDK 21 works (Gradle source/target 8 warnings are harmless).
@@ -18,15 +18,13 @@ Use this skill when working on the Termux:MultiSplit Android project: changing a
   (public untrusted Termux GitHub test key; matching Termux beta builds only).
 - Base module: `app/`.
 - Feature split modules (Android dynamic features):
-  - `splits/feature_counter/` — Counter split, activity `com.termux.multisplit.feature_counter.CounterActivity`.
   - `splits/feature_app_build/` — App Build split. Menu runs Gradle using the installed Termux toolchain to build the base app, one split from the repo's `splits/` folder at a time, or a standalone repo's `:app`; includes Install Built APK via `PackageInstaller`, a **Select Split Key** button (required for base/splits), and an optional **Select Standalone Key** button (without it standalone builds use Gradle's default debug signing). Selected keystore path/alias/passwords are stored in `app_build_prefs` and passed to Gradle via `TERMUX_TEST_*` env vars plus an init script for standalone repos.
   - `splits/feature_webdroid/` — **WebDroid Browser** split (first useful split), ported from `~/scratchpad/webdroid` / `https://github.com/AdrianM269/webdroid` (MIT, fork of `takafu/webdroid`). Namespace `io.github.takafu.webdroid`, entry activity `io.github.takafu.webdroid.BrowserActivity` (starts services and finishes), HTTP automation server on `127.0.0.1:8765`, floating bubble overlay, remote WebView. Kotlin module (`org.jetbrains.kotlin.android` 2.2.21 declared in root `build.gradle`; feature uses Java/Kotlin 17) with deps `androidx.webkit:webkit:1.8.0`, `org.nanohttpd:nanohttpd:2.3.1`, `com.google.code.gson:gson:2.10.1`. It ships its own Kotlin source, resources, services (`AutomationService` specialUse foreground service, `FloatingBubbleService`), `RestoreReceiver`, and `assets/split_info.properties`; its manifest components merge into the base manifest. Base manifest carries its permissions (INTERNET, FOREGROUND_SERVICE, FOREGROUND_SERVICE_SPECIAL_USE, POST_NOTIFICATIONS, SYSTEM_ALERT_WINDOW, legacy storage/MANAGE_EXTERNAL_STORAGE, READ_MEDIA_IMAGES) and `usesCleartextTraffic="true"`.
   - `splits/feature_shizuku/` — **Shizuku** placeholder split (`ShizukuActivity`) for future privileged automation. `assets/split_info.properties` declares `required_permissions=moe.shizuku.manager.permission.API_V23`; installing/launching it triggers the base-permission rebuild dialog, which injects missing permissions into the base manifest, rebuilds the base, and installs the package set. The actual Shizuku binder integration is not implemented yet.
-  - `splits/feature_superuser/` — **Superuser** capability-test split (`SuperuserActivity`), requires `android.permission.ACCESS_SUPERUSER`.
   - `splits/feature_secure_settings/` — **Secure Settings** capability-test split (`SecureSettingsActivity`), requires `android.permission.WRITE_SECURE_SETTINGS`.
   - `splits/feature_run_command/` — **Run Command** capability-test split (`RunCommandActivity`), requires `com.termux.permission.RUN_COMMAND`.
-  - `splits/feature_nfc/` — **NFC** capability-test split (`NfcActivity`), requires `android.permission.NFC`; base rebuild also adds optional `uses-feature` for `android.hardware.nfc`.
-  - `splits/feature_shortcut/` — **Shortcut** capability-test split (`ShortcutActivity`), requires `com.android.launcher.permission.INSTALL_SHORTCUT`.
+  - `splits/feature_file_manager/` — **File Manager** split, dark file browser with built-in text/image viewers, archive tools, selection actions, and a read-only content provider.
+  - `splits/feature_github/` — **GitHub** split, Git/GitHub workspace backed by Termux `gh` and `git` via `ProcessBuilder` (repo picker, clone, dashboard, changes/diff/commit/push, history, PRs/issues, file editor).
   - New capability activities extend `com.termux.multisplit.CapabilityActivity` in the base APK for the shared placeholder status screen.
 - Base UI is pure black with a centered **MultiSplit** title. Top bar: menu icon left, title, Termux launcher icon right. Sidebar: **Update Base Apk**, **Install/Update Splits**, **Remove Split**, **Splits Info**, plus installed-splits status.
 - Home tab shows only installed feature splits as colored rounded-square tiles in a four-column grid; tiles are generated from each split APK's metadata (`title`, `activity`, `tile_color`, and `tile_icon` PNG in `assets/`), with no hardcoded split list in `MainActivity`. **Tools** hosts the permission dashboard (base-declared permissions, Android grant state, special-settings shortcuts, runtime requests, and `pm grant` copy commands). Splits/Settings tabs are placeholders. App label is `Termux:MultiSplit`.
@@ -41,7 +39,7 @@ Use this skill when working on the Termux:MultiSplit Android project: changing a
   - **Update Base Apk** = `MODE_FULL_INSTALL` package-set replacement. Selecting base + selected feature APKs replaces the set; omitted splits are removed.
   - If a selected/launched split declares permissions missing from the base manifest (from `split_info.properties` `required_permissions` or split manifest `uses-permission`), a Yes/No dialog asks to rebuild the base. **Yes** runs `BaseRebuilder`, which injects missing permissions into `app/src/main/AndroidManifest.xml`, runs `:app:assembleDebug` with the configured split signing key, and installs the rebuilt base with the selected/installed splits. Splits are trusted capabilities; auto-adding their declared permissions from signed splits is intentional.
   - **Install/Update Splits** = feature APKs only; split version codes must equal installed base version code.
-  - **Remove Split** = removes a split from the installed set. If the removed split declared base permissions that are not core base permissions and no remaining installed split still requires (for example NFC, RUN_COMMAND, WRITE_SECURE_SETTINGS, Shizuku `API_V23`, INSTALL_SHORTCUT, or ACCESS_SUPERUSER), a dialog offers **Rebuild without** (remove those permissions and the optional NFC `uses-feature` from the base manifest, rebuild the base with `BaseRebuilder`, and install it with the remaining splits), **Keep permissions** (remove only the split and leave the base manifest unchanged), or **Cancel**. `BaseRebuilder` restores the source manifest if the Gradle build or validation fails.
+  - **Remove Split** = removes a split from the installed set. If the removed split declared base permissions that are not core base permissions and no remaining installed split still requires (for example RUN_COMMAND, WRITE_SECURE_SETTINGS, or Shizuku `API_V23`), a dialog offers **Rebuild without** (remove those permissions from the base manifest, rebuild the base with `BaseRebuilder`, and install it with the remaining splits), **Keep permissions** (remove only the split and leave the base manifest unchanged), or **Cancel**. `BaseRebuilder` restores the source manifest if the Gradle build or validation fails.
   - **Splits Info** = installed split details.
 - Versioning lives in `app/build.gradle` (`versionCode`, `versionName`); dynamic feature APKs inherit it. Split updates must keep matching version codes across base and splits. User preference: do not bump the app version just to add a split unless truly necessary; keep the same version and update the split description/info text instead.
 
@@ -110,32 +108,28 @@ Project workflow preference: the user tests on-device themselves after each buil
 
 ```sh
 source ~/.config/opencode/skills/termux-multisplit/local.env
-cd ~/termux-agent-launcher-prototype
+cd ~/termux-multisplit
 # Build individual modules separately (preferred):
 ./gradlew --no-daemon :app:assembleDebug
-./gradlew --no-daemon :splits:feature_counter:assembleDebug
 ./gradlew --no-daemon :splits:feature_webdroid:assembleDebug
 ./gradlew --no-daemon :splits:feature_app_build:assembleDebug
 ./gradlew --no-daemon :splits:feature_shizuku:assembleDebug
-./gradlew --no-daemon :splits:feature_superuser:assembleDebug
 ./gradlew --no-daemon :splits:feature_secure_settings:assembleDebug
 ./gradlew --no-daemon :splits:feature_run_command:assembleDebug
-./gradlew --no-daemon :splits:feature_nfc:assembleDebug
-./gradlew --no-daemon :splits:feature_shortcut:assembleDebug
+./gradlew --no-daemon :splits:feature_file_manager:assembleDebug
+./gradlew --no-daemon :splits:feature_github:assembleDebug
 ```
 
 Outputs:
 
 - `app/build/outputs/apk/debug/app-debug.apk`
-- `splits/feature_counter/build/outputs/apk/debug/feature_counter-debug.apk`
 - `splits/feature_webdroid/build/outputs/apk/debug/feature_webdroid-debug.apk` (~1.5 MB, includes Kotlin stdlib + AndroidX WebKit/NanoHTTPD/Gson dex and resources)
 - `splits/feature_app_build/build/outputs/apk/debug/feature_app_build-debug.apk`
 - `splits/feature_shizuku/build/outputs/apk/debug/feature_shizuku-debug.apk`
-- `splits/feature_superuser/build/outputs/apk/debug/feature_superuser-debug.apk`
 - `splits/feature_secure_settings/build/outputs/apk/debug/feature_secure_settings-debug.apk`
 - `splits/feature_run_command/build/outputs/apk/debug/feature_run_command-debug.apk`
-- `splits/feature_nfc/build/outputs/apk/debug/feature_nfc-debug.apk`
-- `splits/feature_shortcut/build/outputs/apk/debug/feature_shortcut-debug.apk`
+- `splits/feature_file_manager/build/outputs/apk/debug/feature_file_manager-debug.apk`
+- `splits/feature_github/build/outputs/apk/debug/feature_github-debug.apk`
 
 If modules were added/removed, adjust the task list.
 
@@ -144,28 +138,24 @@ Verify before installing:
 ```sh
 for apk in \
   app/build/outputs/apk/debug/app-debug.apk \
-  splits/feature_counter/build/outputs/apk/debug/feature_counter-debug.apk \
   splits/feature_webdroid/build/outputs/apk/debug/feature_webdroid-debug.apk \
   splits/feature_app_build/build/outputs/apk/debug/feature_app_build-debug.apk \
   splits/feature_shizuku/build/outputs/apk/debug/feature_shizuku-debug.apk \
-  splits/feature_superuser/build/outputs/apk/debug/feature_superuser-debug.apk \
   splits/feature_secure_settings/build/outputs/apk/debug/feature_secure_settings-debug.apk \
   splits/feature_run_command/build/outputs/apk/debug/feature_run_command-debug.apk \
-  splits/feature_nfc/build/outputs/apk/debug/feature_nfc-debug.apk \
-  splits/feature_shortcut/build/outputs/apk/debug/feature_shortcut-debug.apk; do
+  splits/feature_file_manager/build/outputs/apk/debug/feature_file_manager-debug.apk \
+  splits/feature_github/build/outputs/apk/debug/feature_github-debug.apk; do
   echo "=== $apk"
   ~/android-sdk/build-tools/35.0.0/apksigner verify --print-certs "$apk" 2>&1 | grep -E 'DOES NOT|SHA-256 digest'
   ~/android-sdk/build-tools/35.0.0/aapt2 dump badging "$apk" | head -1
 done
-unzip -l splits/feature_counter/build/outputs/apk/debug/feature_counter-debug.apk | grep split_info.properties
 unzip -l splits/feature_webdroid/build/outputs/apk/debug/feature_webdroid-debug.apk | grep split_info.properties
 unzip -l splits/feature_app_build/build/outputs/apk/debug/feature_app_build-debug.apk | grep split_info.properties
 unzip -l splits/feature_shizuku/build/outputs/apk/debug/feature_shizuku-debug.apk | grep split_info.properties
-unzip -l splits/feature_superuser/build/outputs/apk/debug/feature_superuser-debug.apk | grep split_info.properties
 unzip -l splits/feature_secure_settings/build/outputs/apk/debug/feature_secure_settings-debug.apk | grep split_info.properties
 unzip -l splits/feature_run_command/build/outputs/apk/debug/feature_run_command-debug.apk | grep split_info.properties
-unzip -l splits/feature_nfc/build/outputs/apk/debug/feature_nfc-debug.apk | grep split_info.properties
-unzip -l splits/feature_shortcut/build/outputs/apk/debug/feature_shortcut-debug.apk | grep split_info.properties
+unzip -l splits/feature_file_manager/build/outputs/apk/debug/feature_file_manager-debug.apk | grep split_info.properties
+unzip -l splits/feature_github/build/outputs/apk/debug/feature_github-debug.apk | grep split_info.properties
 ```
 
 ## Install and test on device
@@ -188,15 +178,13 @@ cd /data/local/tmp/tm
 out=$(pm install-create -r)
 id=$(echo "$out" | sed -n "s/.*\[\([0-9]*\)\].*/\1/p")
 pm install-write "$id" base.apk base.apk
-pm install-write "$id" split_feature_counter.apk feature_counter.apk
 pm install-write "$id" split_feature_webdroid.apk feature_webdroid.apk
 pm install-write "$id" split_feature_app_build.apk feature_app_build.apk
 pm install-write "$id" split_feature_shizuku.apk feature_shizuku.apk
-pm install-write "$id" split_feature_superuser.apk feature_superuser.apk
 pm install-write "$id" split_feature_secure_settings.apk feature_secure_settings.apk
 pm install-write "$id" split_feature_run_command.apk feature_run_command.apk
-pm install-write "$id" split_feature_nfc.apk feature_nfc.apk
-pm install-write "$id" split_feature_shortcut.apk feature_shortcut.apk
+pm install-write "$id" split_feature_file_manager.apk feature_file_manager.apk
+pm install-write "$id" split_feature_github.apk feature_github.apk
 pm install-commit "$id"
 pm dump com.termux.multisplit | grep -E "versionCode=|splits=" | head -3'
 ```
@@ -230,16 +218,14 @@ Notes:
    ```
 5. Stage release assets under `build/release-vX.Y.Z/`:
    - `Termux-MultiSplit-vX.Y.Z.apk`
-   - `Termux-MultiSplit-vX.Y.Z-feature_counter.apk`
    - `Termux-MultiSplit-vX.Y.Z-feature_webdroid.apk`
    - `Termux-MultiSplit-vX.Y.Z-feature_app_build.apk`
    - `Termux-MultiSplit-vX.Y.Z-feature_shizuku.apk`
-   - `Termux-MultiSplit-vX.Y.Z-feature_superuser.apk`
    - `Termux-MultiSplit-vX.Y.Z-feature_secure_settings.apk`
    - `Termux-MultiSplit-vX.Y.Z-feature_run_command.apk`
-   - `Termux-MultiSplit-vX.Y.Z-feature_nfc.apk`
-   - `Termux-MultiSplit-vX.Y.Z-feature_shortcut.apk`
-   - `Termux-MultiSplit-vX.Y.Z-apk-set.zip` containing `base.apk`, `feature_counter.apk`, `feature_webdroid.apk`, `feature_app_build.apk`, `feature_shizuku.apk`, `feature_superuser.apk`, `feature_secure_settings.apk`, `feature_run_command.apk`, `feature_nfc.apk`, `feature_shortcut.apk`
+   - `Termux-MultiSplit-vX.Y.Z-feature_file_manager.apk`
+   - `Termux-MultiSplit-vX.Y.Z-feature_github.apk`
+   - `Termux-MultiSplit-vX.Y.Z-apk-set.zip` containing `base.apk`, `feature_webdroid.apk`, `feature_app_build.apk`, `feature_shizuku.apk`, `feature_secure_settings.apk`, `feature_run_command.apk`, `feature_file_manager.apk`, `feature_github.apk`
 6. Write release notes in `~/scratchpad/release-notes-vX.Y.Z.md`, including commit hash and test-key warning.
 7. Replace the previous GitHub pre-release (user prefers only the current release):
    ```sh

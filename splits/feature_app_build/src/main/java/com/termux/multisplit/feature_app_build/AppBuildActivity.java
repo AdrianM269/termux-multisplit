@@ -47,7 +47,7 @@ public final class AppBuildActivity extends Activity {
     private static final String PREF_REPO = "repo_path";
     private static final String PREF_MODE = "build_mode";
     private static final String TERMUX_HOME = "/data/data/com.termux/files/home";
-    private static final String DEFAULT_REPO = TERMUX_HOME + "/termux-agent-launcher-prototype";
+    private static final String DEFAULT_REPO = TERMUX_HOME + "/termux-multisplit";
     private static final String SPLIT_LAB_REPO = TERMUX_HOME + "/workspace/split-lab";
 
     private static final int BACKGROUND = Color.parseColor("#0B0D12");
