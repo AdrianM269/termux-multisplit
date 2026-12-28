@@ -84,6 +84,8 @@ jobs:
           :splits:feature_run_command:assembleDebug
           :splits:feature_nfc:assembleDebug
           :splits:feature_shortcut:assembleDebug
+          :splits:feature_file_manager:assembleDebug
+          :splits:feature_github:assembleDebug
 
       - name: Verify APK signature
         shell: bash
@@ -99,7 +101,9 @@ jobs:
             splits/feature_secure_settings/build/outputs/apk/debug/feature_secure_settings-debug.apk \
             splits/feature_run_command/build/outputs/apk/debug/feature_run_command-debug.apk \
             splits/feature_nfc/build/outputs/apk/debug/feature_nfc-debug.apk \
-            splits/feature_shortcut/build/outputs/apk/debug/feature_shortcut-debug.apk; do
+            splits/feature_shortcut/build/outputs/apk/debug/feature_shortcut-debug.apk \
+            splits/feature_file_manager/build/outputs/apk/debug/feature_file_manager-debug.apk \
+            splits/feature_github/build/outputs/apk/debug/feature_github-debug.apk; do
             signature="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk")"
             printf '%s\n' "$signature"
             grep -Eiq 'Signer #1 certificate SHA-256 digest: b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1' <<< "$signature"
@@ -122,6 +126,8 @@ jobs:
               "feature_run_command.apk": Path("splits/feature_run_command/build/outputs/apk/debug/feature_run_command-debug.apk"),
               "feature_nfc.apk": Path("splits/feature_nfc/build/outputs/apk/debug/feature_nfc-debug.apk"),
               "feature_shortcut.apk": Path("splits/feature_shortcut/build/outputs/apk/debug/feature_shortcut-debug.apk"),
+              "feature_file_manager.apk": Path("splits/feature_file_manager/build/outputs/apk/debug/feature_file_manager-debug.apk"),
+              "feature_github.apk": Path("splits/feature_github/build/outputs/apk/debug/feature_github-debug.apk"),
           }
           missing = [str(path) for path in apks.values() if not path.is_file()]
           if missing:

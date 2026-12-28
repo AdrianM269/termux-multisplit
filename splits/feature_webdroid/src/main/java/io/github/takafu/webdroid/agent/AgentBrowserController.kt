@@ -98,6 +98,7 @@ class AgentBrowserController(private val context: Context) {
         private const val SCREENSHOT_TIMEOUT_MS = 10_000L
         private const val PROBE_INTERVAL_MS = 120L
         private const val SCROLL_SETTLE_MS = 220L
+        private const val ACTION_NAV_GRACE_MS = 600L
         private const val MIN_CAPTURE_WIDTH = 64
         private const val MIN_CAPTURE_HEIGHT = 64
 
@@ -629,7 +630,14 @@ private fun applyOutcome(target: String, failure: String?): BrowserState {
         track(if (back) "back" else "forward", currentUrl() ?: "", ok = true)
         val generationBefore = tracker.currentGeneration
         val urlBefore = currentUrl()
-        MainThread.run { if (back) wv.goBack() else wv.goForward() }
+        // Page-initiated entries can be marked skippable by Chromium, and
+        // WebView.goBack()/goForward() may then skip them (for example after
+        // clicking a link: goBack() jumped over the clicked-from page straight
+        // to about:blank). history.back()/forward() always move exactly one
+        // entry, matching the browser's own Back/Forward semantics.
+        MainThread.run {
+            wv.evaluateJavascript(if (back) "history.back()" else "history.forward()", null)
+        }
         val outcome = awaitSettle(generationBefore, urlBefore, NAV_TIMEOUT_MS)
         return applyOutcome(if (back) "back" else "forward", outcome)
     }
@@ -650,8 +658,11 @@ private fun applyOutcome(target: String, failure: String?): BrowserState {
         val target = ElementTarget.resolve(elementId, selector)
             ?: return BrowserState(error = "Provide either 'id' (integer) or 'selector' (string).")
         track("click", target.selector ?: "id=${target.elementId}", ok = true)
+        val generationBefore = tracker.currentGeneration
+        val urlBefore = currentUrl()
+        tracker.clearDownload()
         val obj = parseJsonObject(evalRaw(buildClickJs(target))) ?: return BrowserState(error = "No response from page.")
-        return finishAction(obj, extractState())
+        return finishActionAfterPossibleNavigation(obj, generationBefore, urlBefore, awaitNavigation = true)
     }
 
     /**
@@ -674,9 +685,12 @@ private fun applyOutcome(target: String, failure: String?): BrowserState {
         val preview = if (text.length > 24) text.take(24) + "…" else text
         val targetLabel = target.selector ?: "id=${target.elementId}"
         track("type", "$targetLabel <- '$preview'", ok = true)
+        val generationBefore = tracker.currentGeneration
+        val urlBefore = currentUrl()
+        if (submit) tracker.clearDownload()
         val obj = parseJsonObject(evalRaw(buildTypeJs(target, text, clearFirst = !append, pressEnter = submit)))
             ?: return BrowserState(error = "No response from page.")
-        return finishAction(obj, extractState())
+        return finishActionAfterPossibleNavigation(obj, generationBefore, urlBefore, awaitNavigation = submit)
     }
 
     fun scroll(direction: String = "down", amountPx: Int = 500): BrowserState {
@@ -720,6 +734,43 @@ private fun applyOutcome(target: String, failure: String?): BrowserState {
             url = currentUrl() ?: "",
             error = "Timed out after ${capped}ms waiting for $condition '$value'.",
         )
+    }
+
+    /**
+     * Folds an action result into the page state, waiting for a navigation
+     * triggered by the action (a link click or a form submit) to commit.
+     * Without this the action returned the DOM of the page being left.
+     */
+    private fun finishActionAfterPossibleNavigation(
+        obj: JsonObject,
+        generationBefore: Int,
+        urlBefore: String?,
+        awaitNavigation: Boolean,
+    ): BrowserState {
+        val succeeded = runCatching { obj.get("ok")?.asBoolean }.getOrNull() == true
+        if (succeeded && awaitNavigation && navigationStartedOrWait(generationBefore, urlBefore)) {
+            val outcome = awaitSettle(generationBefore, urlBefore, NAV_TIMEOUT_MS)
+            val target = readDocumentProbe()?.url ?: currentUrl() ?: "page"
+            return finishAction(obj, applyOutcome(target, outcome))
+        }
+        return finishAction(obj, extractState())
+    }
+
+    /**
+     * True when the action has started a navigation. Renderer-initiated
+     * navigation commits asynchronously, so give it a short grace period
+     * before deciding this action stays on the same document.
+     */
+    private fun navigationStartedOrWait(generationBefore: Int, urlBefore: String?): Boolean {
+        val deadline = System.currentTimeMillis() + ACTION_NAV_GRACE_MS
+        do {
+            val snapshot = tracker.snapshot(readDocumentProbe())
+            if (PageLoadTracker.didStart(snapshot, generationBefore, urlBefore) || snapshot.loading) {
+                return true
+            }
+            Thread.sleep(25L)
+        } while (System.currentTimeMillis() < deadline)
+        return false
     }
 
     /** Runs an action script and folds its warning/error into the new state. */

@@ -99,6 +99,12 @@ class FloatingBubbleService : Service() {
         // off-screen so it neither draws nor intercepts touches.
         private const val OFFSCREEN_WIDTH = 1080
         private const val OFFSCREEN_HEIGHT = 1920
+        // Floating globe bubble is slightly smaller; the hide (stash) and
+        // close (trash) drop zones keep their original 130px size.
+        private const val BUBBLE_SIZE = 110
+        private const val BUBBLE_RADIUS = 55f
+        private const val ZONE_SIZE = 130
+        private const val ZONE_RADIUS = 65f
         private const val NOTIFICATION_CHANNEL_ID = "browser_restore"
         private const val RESTORE_NOTIFICATION_ID = 2
 
@@ -362,15 +368,15 @@ class FloatingBubbleService : Service() {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
 
             // Padding for proper icon sizing
-            val padding = 28
+            val padding = 22
             setPadding(padding, padding, padding, padding)
 
-            // Gradient background (purple to blue)
+            // Gradient background (black)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 colors = intArrayOf(
-                    Color.parseColor("#667eea"), // Light purple
-                    Color.parseColor("#764ba2")  // Deep purple
+                    Color.parseColor("#000000"), // Black
+                    Color.parseColor("#1C1C1E")  // Charcoal black
                 )
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.TL_BR
@@ -384,8 +390,8 @@ class FloatingBubbleService : Service() {
         }
 
         val params = WindowManager.LayoutParams(
-            130,
-            130,
+            BUBBLE_SIZE,
+            BUBBLE_SIZE,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else
@@ -408,7 +414,7 @@ class FloatingBubbleService : Service() {
 
         // Create trash (same style as bubble)
         // Icon: Feather Icons "trash-2" (https://feathericons.com/)
-        val trashSize = 130
+        val trashSize = ZONE_SIZE
         val trash = ImageView(this).apply {
             setImageResource(R.drawable.ic_trash)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -417,8 +423,8 @@ class FloatingBubbleService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 colors = intArrayOf(
-                    Color.parseColor("#5a5a5a"),  // Gray
-                    Color.parseColor("#3a3a3a")   // Dark gray
+                    Color.parseColor("#1C1C1E"),  // Charcoal black
+                    Color.parseColor("#000000")   // Black
                 )
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.TL_BR
@@ -450,7 +456,7 @@ class FloatingBubbleService : Service() {
 
         // Create stash zone at top (to hide browser temporarily)
         // Icon: Feather Icons "eye-off" (hide browser)
-        val stashSize = 130
+        val stashSize = ZONE_SIZE
         val stash = ImageView(this).apply {
             setImageResource(R.drawable.ic_eye_off)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -459,8 +465,8 @@ class FloatingBubbleService : Service() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 colors = intArrayOf(
-                    Color.parseColor("#667eea"),  // Purple (same as header)
-                    Color.parseColor("#764ba2")
+                    Color.parseColor("#000000"),  // Black (same as header)
+                    Color.parseColor("#1C1C1E")
                 )
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.TL_BR
@@ -555,10 +561,10 @@ class FloatingBubbleService : Service() {
 
                     // Check distance to trash
                     if (isDragging) {
-                        val bubbleCenterX = screenWidth - params.x - 65  // Bubble center X
-                        val bubbleCenterY = params.y + 65  // Bubble center Y
+                        val bubbleCenterX = screenWidth - params.x - BUBBLE_RADIUS  // Bubble center X
+                        val bubbleCenterY = params.y + BUBBLE_RADIUS  // Bubble center Y
                         val trashCenterX = screenWidth / 2
-                        val trashCenterY = screenHeight - 100 - 65  // Trash center Y
+                        val trashCenterY = screenHeight - 100 - ZONE_RADIUS  // Trash center Y
 
                         val distance = Math.sqrt(
                             Math.pow((bubbleCenterX - trashCenterX).toDouble(), 2.0) +
@@ -583,7 +589,7 @@ class FloatingBubbleService : Service() {
 
                         // Check distance to stash zone (top)
                         val stashCenterX = screenWidth / 2
-                        val stashCenterY = 100 + 65  // Stash center Y (top)
+                        val stashCenterY = 100 + ZONE_RADIUS  // Stash center Y (top)
                         val distanceToStash = Math.sqrt(
                             Math.pow((bubbleCenterX - stashCenterX).toDouble(), 2.0) +
                             Math.pow((bubbleCenterY - stashCenterY).toDouble(), 2.0)
@@ -637,12 +643,12 @@ class FloatingBubbleService : Service() {
                         .start()
 
                     // Check if dropped on trash or stash
-                    val bubbleCenterX = screenWidth - params.x - 65
-                    val bubbleCenterY = params.y + 65
+                    val bubbleCenterX = screenWidth - params.x - BUBBLE_RADIUS
+                    val bubbleCenterY = params.y + BUBBLE_RADIUS
                     val trashCenterX = screenWidth / 2
-                    val trashCenterY = screenHeight - 100 - 65
+                    val trashCenterY = screenHeight - 100 - ZONE_RADIUS
                     val stashCenterX = screenWidth / 2
-                    val stashCenterY = 100 + 65
+                    val stashCenterY = 100 + ZONE_RADIUS
 
                     val distanceToTrash = Math.sqrt(
                         Math.pow((bubbleCenterX - trashCenterX).toDouble(), 2.0) +
@@ -701,11 +707,11 @@ class FloatingBubbleService : Service() {
         stash.animate().alpha(0f).scaleX(0.5f).scaleY(0.5f).setDuration(150).start()
         // Trash center coordinates (bottom center of screen)
         val trashCenterX = screenWidth / 2
-        val trashCenterY = screenHeight - 100 - 65
+        val trashCenterY = screenHeight - 100 - ZONE_RADIUS
 
         // Current bubble center coordinates
-        val startX = screenWidth - params.x - 65
-        val startY = params.y + 65
+        val startX = screenWidth - params.x - BUBBLE_RADIUS
+        val startY = params.y + BUBBLE_RADIUS
 
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 200
@@ -715,8 +721,8 @@ class FloatingBubbleService : Service() {
                 // Move bubble toward trash center
                 val newCenterX = startX + (trashCenterX - startX) * t
                 val newCenterY = startY + (trashCenterY - startY) * t
-                params.x = (screenWidth - newCenterX - 65).toInt()
-                params.y = (newCenterY - 65).toInt()
+                params.x = (screenWidth - newCenterX - BUBBLE_RADIUS).toInt()
+                params.y = (newCenterY - BUBBLE_RADIUS).toInt()
                 bubble.scaleX = 1f - t * 0.5f
                 bubble.scaleY = 1f - t * 0.5f
                 try {
@@ -769,11 +775,11 @@ class FloatingBubbleService : Service() {
 
         // Stash center coordinates (top center of screen)
         val stashCenterX = screenWidth / 2
-        val stashCenterY = 100 + 65
+        val stashCenterY = 100 + ZONE_RADIUS
 
         // Current bubble center coordinates
-        val startX = screenWidth - params.x - 65
-        val startY = params.y + 65
+        val startX = screenWidth - params.x - BUBBLE_RADIUS
+        val startY = params.y + BUBBLE_RADIUS
 
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 200
@@ -783,8 +789,8 @@ class FloatingBubbleService : Service() {
                 // Move bubble toward stash center
                 val newCenterX = startX + (stashCenterX - startX) * t
                 val newCenterY = startY + (stashCenterY - startY) * t
-                params.x = (screenWidth - newCenterX - 65).toInt()
-                params.y = (newCenterY - 65).toInt()
+                params.x = (screenWidth - newCenterX - BUBBLE_RADIUS).toInt()
+                params.y = (newCenterY - BUBBLE_RADIUS).toInt()
                 bubble.scaleX = 1f - t * 0.5f
                 bubble.scaleY = 1f - t * 0.5f
                 try {
@@ -857,9 +863,9 @@ class FloatingBubbleService : Service() {
         var vx = -velocityX / 30f
         var vy = velocityY / 30f
         val trashCenterX = screenWidth / 2
-        val trashCenterY = screenHeight - 100 - 65
+        val trashCenterY = screenHeight - 100 - ZONE_RADIUS
         val stashCenterX = screenWidth / 2
-        val stashCenterY = 100 + 65
+        val stashCenterY = 100 + ZONE_RADIUS
 
         val animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 500
@@ -868,11 +874,11 @@ class FloatingBubbleService : Service() {
                 vx *= friction
                 vy *= friction
 
-                params.x = (params.x + vx).toInt().coerceIn(0, screenWidth - 130)
-                params.y = (params.y + vy).toInt().coerceIn(0, screenHeight - 130)
+                params.x = (params.x + vx).toInt().coerceIn(0, screenWidth - BUBBLE_SIZE)
+                params.y = (params.y + vy).toInt().coerceIn(0, screenHeight - BUBBLE_SIZE)
 
-                val bubbleCenterX = screenWidth - params.x - 65
-                val bubbleCenterY = params.y + 65
+                val bubbleCenterX = screenWidth - params.x - BUBBLE_RADIUS
+                val bubbleCenterY = params.y + BUBBLE_RADIUS
 
                 // Check distance to trash
                 val distanceToTrash = Math.sqrt(
@@ -993,8 +999,8 @@ class FloatingBubbleService : Service() {
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
                 colors = intArrayOf(
-                    Color.parseColor("#667eea"),
-                    Color.parseColor("#764ba2")
+                    Color.parseColor("#000000"),
+                    Color.parseColor("#1C1C1E")
                 )
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.LEFT_RIGHT
@@ -1101,7 +1107,7 @@ class FloatingBubbleService : Service() {
 
                 // Close animation - shrink toward bubble position
                 val bubbleParams = bubbleView?.layoutParams as? WindowManager.LayoutParams
-                val bubbleSize = 130f
+                val bubbleSize = BUBBLE_SIZE.toFloat()
 
                 // Current container size
                 val currentWidth = container.width.toFloat()
@@ -1187,11 +1193,18 @@ class FloatingBubbleService : Service() {
 
         val backButton = navButton(R.drawable.ic_arrow_left) {
             val wv = BrowserActivity.webView ?: return@navButton
-            android.os.Handler(android.os.Looper.getMainLooper()).post { wv.goBack() }
+            // history.back()/forward() step exactly one entry, unlike
+            // WebView.goBack()/goForward() which can skip page-initiated
+            // entries marked skippable by Chromium.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                wv.evaluateJavascript("history.back()", null)
+            }
         }
         val forwardButton = navButton(R.drawable.ic_arrow_right) {
             val wv = BrowserActivity.webView ?: return@navButton
-            android.os.Handler(android.os.Looper.getMainLooper()).post { wv.goForward() }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                wv.evaluateJavascript("history.forward()", null)
+            }
         }
         val refreshButton = navButton(R.drawable.ic_refresh) {
             val wv = BrowserActivity.webView ?: return@navButton
@@ -1322,8 +1335,8 @@ class FloatingBubbleService : Service() {
         val resizeHandle = View(this).apply {
             background = GradientDrawable().apply {
                 colors = intArrayOf(
-                    Color.parseColor("#667eea"),
-                    Color.parseColor("#764ba2")
+                    Color.parseColor("#000000"),
+                    Color.parseColor("#1C1C1E")
                 )
                 gradientType = GradientDrawable.LINEAR_GRADIENT
                 orientation = GradientDrawable.Orientation.LEFT_RIGHT
@@ -1338,7 +1351,7 @@ class FloatingBubbleService : Service() {
 
         // Get bubble position
         val bubbleParams = bubbleView?.layoutParams as? WindowManager.LayoutParams
-        val bubbleSize = 130
+        val bubbleSize = BUBBLE_SIZE
 
         // Screen size
         val screenWidth = resources.displayMetrics.widthPixels
@@ -1443,8 +1456,8 @@ class FloatingBubbleService : Service() {
             windowParams.height = winH
             windowManager.updateViewLayout(wrapper, windowParams)
 
-            // Default 85% opacity
-            container.alpha = 0.85f
+            // Fully opaque floating window
+            container.alpha = 1f
         }
 
         // Resize handle drag handling
@@ -2234,6 +2247,7 @@ class FloatingBubbleService : Service() {
         try { stashView?.let { windowManager.removeView(it) } } catch (e: Exception) {}
         BrowserActivity.webView?.destroy()
         BrowserActivity.webView = null
+        if (instance === this) instance = null
         (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .cancel(RESTORE_NOTIFICATION_ID)
     }

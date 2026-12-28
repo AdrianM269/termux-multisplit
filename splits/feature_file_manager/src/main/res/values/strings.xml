@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Termux:MultiSplit</string>
+    <string name="feature_file_manager_title">File Manager</string>
+</resources>

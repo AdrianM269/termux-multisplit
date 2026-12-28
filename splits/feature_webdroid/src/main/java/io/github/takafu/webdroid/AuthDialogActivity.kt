@@ -100,10 +100,10 @@ class AuthDialogActivity : Activity() {
             val domainLabel = TextView(this).apply {
                 text = "🌐 $domain"
                 textSize = 14f
-                setTextColor(Color.parseColor("#667eea"))
+                setTextColor(Color.parseColor("#000000"))
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#f0f0ff"))
+                    setColor(Color.parseColor("#f0f0f0"))
                     cornerRadius = 8f
                 }
                 setPadding(16, 8, 16, 8)
@@ -224,8 +224,8 @@ class AuthDialogActivity : Activity() {
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 colors = intArrayOf(
-                    Color.parseColor("#667eea"),
-                    Color.parseColor("#764ba2")
+                    Color.parseColor("#000000"),
+                    Color.parseColor("#1C1C1E")
                 )
                 cornerRadius = 12f
             }

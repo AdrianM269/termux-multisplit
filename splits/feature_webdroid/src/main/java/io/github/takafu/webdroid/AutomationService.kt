@@ -266,17 +266,25 @@ class AutomationService : Service() {
 
         private fun handleGetHtml(): Response {
             val wv = BrowserActivity.webView ?: return errorResponse("WebView is not initialized")
-            val html = MainThread.eval(wv, "document.documentElement.outerHTML", 5_000)
+            val raw = MainThread.eval(wv, "document.documentElement.outerHTML", 5_000)
+                ?: return errorResponse("Failed to read page HTML")
+            // evaluateJavascript returns a JSON-encoded value, so a string
+            // result arrives quoted and unicode-escaped. Decode it so clients
+            // receive actual HTML instead of a JSON string literal.
+            val html = runCatching { gson.fromJson(raw, String::class.java) }.getOrNull() ?: raw
             return successResponse("HTML retrieved", "html" to html)
         }
 
         private fun handleStartBubble(): Response {
+            // FloatingBubbleService is a plain background service, not a
+            // foreground service. Using startForegroundService() on Android O+
+            // crashes the process after 5s with
+            // ForegroundServiceDidNotStartInTimeException because the service
+            // never calls startForeground(). The app process is already
+            // foreground (AutomationService is a foreground service), so a
+            // plain startService() is allowed and matches BrowserActivity.
             val intent = Intent(applicationContext, FloatingBubbleService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                applicationContext.startForegroundService(intent)
-            } else {
-                applicationContext.startService(intent)
-            }
+            applicationContext.startService(intent)
             return successResponse("Floating bubble started")
         }
 
