@@ -129,7 +129,7 @@ final class FileUtils {
         if (millis <= 0) {
             return "—";
         }
-        return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(millis));
+        return new SimpleDateFormat("dd-MM-yyyy HH:mm", Locale.US).format(new Date(millis));
     }
 
     static String mimeType(File file) {
