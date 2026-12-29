@@ -70,8 +70,14 @@ public final class GitDiffActivity extends Activity {
     private ScrollView diffScroll;
     private TextView diffView;
 
+    private static final float UI_SCALE = 0.9f;
+
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return Math.round(value * getResources().getDisplayMetrics().density * UI_SCALE);
+    }
+
+    private float sp(float value) {
+        return value * UI_SCALE;
     }
 
     @Override
@@ -129,7 +135,7 @@ public final class GitDiffActivity extends Activity {
         }
         title.setText(titleText);
         title.setTextColor(COLOR_TEXT);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(17f));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
@@ -138,7 +144,7 @@ public final class GitDiffActivity extends Activity {
 
         toggleView = new TextView(this);
         toggleView.setTextColor(COLOR_ACCENT);
-        toggleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        toggleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
         toggleView.setTypeface(Typeface.DEFAULT_BOLD);
         toggleView.setPadding(dp(10), dp(12), dp(10), dp(12));
         toggleView.setOnClickListener(v -> toggleStaged());
@@ -150,7 +156,7 @@ public final class GitDiffActivity extends Activity {
 
         subtitleView = new TextView(this);
         subtitleView.setTextColor(COLOR_MUTED);
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         subtitleView.setPadding(dp(14), dp(8), dp(14), dp(8));
         subtitleView.setSingleLine(true);
         subtitleView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
@@ -174,7 +180,7 @@ public final class GitDiffActivity extends Activity {
         TextView loadingText = new TextView(this);
         loadingText.setText("Loading diff…");
         loadingText.setTextColor(COLOR_MUTED);
-        loadingText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        loadingText.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
         LinearLayout.LayoutParams loadingTextParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         loadingTextParams.setMarginStart(dp(10));
@@ -191,7 +197,7 @@ public final class GitDiffActivity extends Activity {
         horizontal.setFillViewport(true);
         diffView = new TextView(this);
         diffView.setTextColor(0xFFD0D7DE);
-        diffView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        diffView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
         diffView.setTypeface(Typeface.MONOSPACE);
         diffView.setPadding(dp(12), dp(10), dp(14), dp(28));
         diffView.setLineSpacing(0f, 1.12f);

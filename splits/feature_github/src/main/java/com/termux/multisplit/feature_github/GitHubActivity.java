@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -16,6 +17,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -40,6 +42,8 @@ import org.json.JSONArray;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -59,12 +63,15 @@ public final class GitHubActivity extends Activity {
     private static final int TAB_CHANGES = 0;
     private static final int TAB_HISTORY = 1;
     private static final int TAB_GITHUB = 2;
-    private static final int TAB_FILES = 3;
-    private static final String[] TAB_NAMES = {"Changes", "History", "GitHub", "Files"};
+    private static final int TAB_RELEASES = 3;
+    private static final int TAB_FILES = 4;
+    private static final String[] TAB_NAMES = {"Changes", "History", "GitHub", "Releases", "Files"};
 
     private static final int REQUEST_PICK_REPO = 4201;
     private static final int REQUEST_PICK_CLONE_PARENT = 4202;
     private static final int REQUEST_EDIT_FILE = 4203;
+    private static final int REQUEST_PICK_RELEASE_REPO_FILES = 4204;
+    private static final int REQUEST_PICK_RELEASE_DEVICE_FILES = 4205;
 
     private static final String PREFS = "github_prefs";
     private static final String KEY_LAST_REPO = "last_repo";
@@ -117,6 +124,10 @@ public final class GitHubActivity extends Activity {
 
     private interface GitAction {
         TermuxShell.Result run();
+    }
+
+    private interface ReleaseFileSelectionCallback {
+        void onFilesSelected(List<String> paths);
     }
 
     private static final class ActionOutcome {
@@ -173,6 +184,13 @@ public final class GitHubActivity extends Activity {
     private String issueError;
     private int githubLoadGeneration;
 
+    private List<GitService.ReleaseItem> releases = new ArrayList<>();
+    private boolean releasesLoaded;
+    private boolean releasesLoading;
+    private String releasesError;
+    private int releasesLoadGeneration;
+    private ReleaseFileSelectionCallback pendingReleaseFileSelection;
+
     private File browseDir;
 
     private int busyCount;
@@ -182,8 +200,14 @@ public final class GitHubActivity extends Activity {
     private AlertDialog cloneDialog;
     private EditText cloneParentInput;
 
+    private static final float UI_SCALE = 0.9f;
+
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return Math.round(value * getResources().getDisplayMetrics().density * UI_SCALE);
+    }
+
+    private float sp(float value) {
+        return value * UI_SCALE;
     }
 
     @Override
@@ -215,6 +239,33 @@ public final class GitHubActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_PICK_RELEASE_REPO_FILES
+                || requestCode == REQUEST_PICK_RELEASE_DEVICE_FILES) {
+            final ReleaseFileSelectionCallback callback = pendingReleaseFileSelection;
+            pendingReleaseFileSelection = null;
+            if (resultCode != RESULT_OK || data == null || callback == null) return;
+            if (requestCode == REQUEST_PICK_RELEASE_REPO_FILES) {
+                ArrayList<String> paths = data.getStringArrayListExtra(
+                        ReleaseFilePickerActivity.EXTRA_RESULT_FILES);
+                if (paths != null && !paths.isEmpty()) callback.onFilesSelected(paths);
+            } else {
+                final ArrayList<Uri> uris = new ArrayList<>();
+                ClipData clip = data.getClipData();
+                if (clip != null) {
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        Uri uri = clip.getItemAt(i).getUri();
+                        if (uri != null) uris.add(uri);
+                    }
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
+                }
+                if (!uris.isEmpty()) {
+                    runTask("Preparing selected files",
+                            () -> stageDeviceReleaseFiles(uris), callback::onFilesSelected);
+                }
+            }
+            return;
+        }
         if (resultCode != RESULT_OK || data == null) return;
         if (requestCode == REQUEST_PICK_REPO) {
             String path = data.getStringExtra(RepoPickerActivity.EXTRA_RESULT);
@@ -255,7 +306,7 @@ public final class GitHubActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("GitHub");
         title.setTextColor(COLOR_TEXT);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(20f));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setLetterSpacing(0.01f);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
@@ -269,7 +320,8 @@ public final class GitHubActivity extends Activity {
         refresh.setBackground(null);
         refresh.setPadding(dp(12), dp(12), dp(12), dp(12));
         refresh.setContentDescription("Refresh");
-        refresh.setOnClickListener(v -> refreshCurrent(selectedTab == TAB_GITHUB));
+        refresh.setOnClickListener(v -> refreshCurrent(
+                selectedTab == TAB_GITHUB || selectedTab == TAB_RELEASES));
         topBar.addView(refresh, new LinearLayout.LayoutParams(dp(46), dp(46)));
 
         ImageButton more = new ImageButton(this);
@@ -299,7 +351,7 @@ public final class GitHubActivity extends Activity {
         loadingStrip.addView(loadingSpinner, new LinearLayout.LayoutParams(dp(16), dp(16)));
         loadingLabel = new TextView(this);
         loadingLabel.setTextColor(COLOR_MUTED);
-        loadingLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        loadingLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
         LinearLayout.LayoutParams loadingLabelParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         loadingLabelParams.setMarginStart(dp(10));
@@ -336,7 +388,7 @@ public final class GitHubActivity extends Activity {
 
         repoTitleView = new TextView(this);
         repoTitleView.setTextColor(COLOR_TEXT);
-        repoTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        repoTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(15f));
         repoTitleView.setTypeface(Typeface.DEFAULT_BOLD);
         repoTitleView.setSingleLine(true);
         repoTitleView.setEllipsize(TextUtils.TruncateAt.END);
@@ -344,7 +396,7 @@ public final class GitHubActivity extends Activity {
 
         repoSubtitleView = new TextView(this);
         repoSubtitleView.setTextColor(COLOR_MUTED);
-        repoSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        repoSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         repoSubtitleView.setSingleLine(true);
         repoSubtitleView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
@@ -386,7 +438,7 @@ public final class GitHubActivity extends Activity {
             tab.setPadding(dp(2), dp(4), dp(2), 0);
             TextView label = new TextView(this);
             label.setText(TAB_NAMES[i]);
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
             label.setTypeface(Typeface.DEFAULT_BOLD);
             label.setGravity(Gravity.CENTER);
             label.setSingleLine(true);
@@ -433,7 +485,7 @@ public final class GitHubActivity extends Activity {
 
         branchView = new TextView(this);
         branchView.setTextColor(COLOR_TEXT);
-        branchView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        branchView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
         branchView.setTypeface(Typeface.DEFAULT_BOLD);
         branchView.setSingleLine(true);
         branchView.setEllipsize(TextUtils.TruncateAt.END);
@@ -444,7 +496,7 @@ public final class GitHubActivity extends Activity {
 
         syncView = new TextView(this);
         syncView.setTextColor(COLOR_MUTED);
-        syncView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        syncView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         syncView.setSingleLine(true);
         syncView.setGravity(Gravity.END);
         branchRow.addView(syncView, new LinearLayout.LayoutParams(
@@ -454,7 +506,7 @@ public final class GitHubActivity extends Activity {
 
         changesSummaryView = new TextView(this);
         changesSummaryView.setTextColor(COLOR_MUTED);
-        changesSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        changesSummaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
         changesSummaryView.setLineSpacing(0f, 1.12f);
         changesSummaryView.setMaxLines(3);
         changesSummaryView.setEllipsize(TextUtils.TruncateAt.END);
@@ -496,7 +548,7 @@ public final class GitHubActivity extends Activity {
     private TextView makePillButton(String text, boolean accent, View.OnClickListener listener) {
         TextView button = new TextView(this);
         button.setText(text);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setLetterSpacing(0.04f);
         button.setGravity(Gravity.CENTER);
@@ -684,6 +736,7 @@ public final class GitHubActivity extends Activity {
         renderTabs();
         renderContent();
         if (tab == TAB_GITHUB) loadGithubCurrent(false);
+        else if (tab == TAB_RELEASES) loadReleases(false);
     }
 
     private void renderContent() {
@@ -699,6 +752,9 @@ public final class GitHubActivity extends Activity {
                 break;
             case TAB_GITHUB:
                 contentHost.addView(buildGithubView());
+                break;
+            case TAB_RELEASES:
+                contentHost.addView(buildReleasesView());
                 break;
             case TAB_FILES:
                 contentHost.addView(buildFilesView());
@@ -750,7 +806,7 @@ public final class GitHubActivity extends Activity {
         TextView heading = new TextView(this);
         heading.setText("GitHub workspace");
         heading.setTextColor(COLOR_TEXT);
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23f);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(23f));
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         page.addView(heading);
 
@@ -758,7 +814,7 @@ public final class GitHubActivity extends Activity {
         intro.setText("Pick a local Git repository or clone one with GitHub CLI. "
                 + "Then edit files, inspect diffs, stage changes, commit, push, and work with pull requests and issues.");
         intro.setTextColor(COLOR_MUTED);
-        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        intro.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
         intro.setLineSpacing(0f, 1.15f);
         LinearLayout.LayoutParams introParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -777,13 +833,13 @@ public final class GitHubActivity extends Activity {
         TextView authTitle = new TextView(this);
         authTitle.setText("GITHUB CLI");
         authTitle.setTextColor(COLOR_MUTED);
-        authTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        authTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(10.5f));
         authTitle.setTypeface(Typeface.DEFAULT_BOLD);
         authTitle.setLetterSpacing(0.08f);
         authCard.addView(authTitle);
 
         TextView authStatus = new TextView(this);
-        authStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        authStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
         authStatus.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams authStatusParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -792,7 +848,7 @@ public final class GitHubActivity extends Activity {
 
         TextView authDetail = new TextView(this);
         authDetail.setTextColor(COLOR_MUTED);
-        authDetail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        authDetail.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
         authDetail.setLineSpacing(0f, 1.12f);
         LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -836,7 +892,7 @@ public final class GitHubActivity extends Activity {
         TextView actionsLabel = new TextView(this);
         actionsLabel.setText("START");
         actionsLabel.setTextColor(COLOR_MUTED);
-        actionsLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        actionsLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(10.5f));
         actionsLabel.setTypeface(Typeface.DEFAULT_BOLD);
         actionsLabel.setLetterSpacing(0.08f);
         LinearLayout.LayoutParams alParams = new LinearLayout.LayoutParams(
@@ -866,7 +922,7 @@ public final class GitHubActivity extends Activity {
             TextView recentLabel = new TextView(this);
             recentLabel.setText("RECENT REPOSITORIES");
             recentLabel.setTextColor(COLOR_MUTED);
-            recentLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            recentLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(10.5f));
             recentLabel.setTypeface(Typeface.DEFAULT_BOLD);
             recentLabel.setLetterSpacing(0.08f);
             LinearLayout.LayoutParams rlParams = new LinearLayout.LayoutParams(
@@ -908,14 +964,14 @@ public final class GitHubActivity extends Activity {
         TextView titleView = new TextView(this);
         titleView.setText(title);
         titleView.setTextColor(COLOR_TEXT);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14.5f));
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
         texts.addView(titleView);
 
         TextView subView = new TextView(this);
         subView.setText(subtitle);
         subView.setTextColor(COLOR_MUTED);
-        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         sp.topMargin = dp(2);
@@ -959,7 +1015,7 @@ public final class GitHubActivity extends Activity {
         TextView name = new TextView(this);
         name.setText(file.getName().isEmpty() ? path : file.getName());
         name.setTextColor(COLOR_TEXT);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.END);
@@ -968,7 +1024,7 @@ public final class GitHubActivity extends Activity {
         TextView full = new TextView(this);
         full.setText(path);
         full.setTextColor(COLOR_MUTED);
-        full.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        full.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11f));
         full.setSingleLine(true);
         full.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         texts.addView(full);
@@ -1031,12 +1087,22 @@ public final class GitHubActivity extends Activity {
         githubLoadMode = -1;
         prError = null;
         issueError = null;
+        releasesLoadGeneration++;
+        releases = new ArrayList<>();
+        releasesLoaded = false;
+        releasesLoading = false;
+        releasesError = null;
     }
 
     private void cancelGithubLoad() {
         githubLoadGeneration++;
         githubLoading = false;
         githubLoadMode = -1;
+    }
+
+    private void cancelReleasesLoad() {
+        releasesLoadGeneration++;
+        releasesLoading = false;
     }
 
     private boolean isInsideRepo(File dir) {
@@ -1165,7 +1231,7 @@ public final class GitHubActivity extends Activity {
         TextView hint = new TextView(this);
         hint.setText("Runs gh repo clone in the parent folder. Authentication is handled by gh.");
         hint.setTextColor(COLOR_MUTED);
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         hint.setLineSpacing(0f, 1.12f);
         LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1324,7 +1390,7 @@ public final class GitHubActivity extends Activity {
                             if (repoInfo != null && repoInfo.webUrl != null) openUrl(repoInfo.webUrl);
                             break;
                         case "refresh":
-                            refreshCurrent(selectedTab == TAB_GITHUB);
+                            refreshCurrent(selectedTab == TAB_GITHUB || selectedTab == TAB_RELEASES);
                             break;
                         case "auth":
                             showAuthStatusDialog();
@@ -1386,12 +1452,17 @@ public final class GitHubActivity extends Activity {
             issuesLoaded = false;
             prError = null;
             issueError = null;
+            cancelReleasesLoad();
+            releasesLoaded = false;
+            releasesError = null;
         }
         runTask("Refreshing repository", () -> GitService.loadSnapshot(root), snapshot -> {
             if (repoRoot == null || !repoRoot.equals(root) || epoch != repoEpoch) return;
             applySnapshot(snapshot, false);
             if (selectedTab == TAB_GITHUB) {
                 loadGithubCurrent(true);
+            } else if (selectedTab == TAB_RELEASES) {
+                loadReleases(true);
             }
         }, message -> {
             if (repoRoot != null && repoRoot.equals(root) && epoch == repoEpoch) {
@@ -1553,7 +1624,7 @@ public final class GitHubActivity extends Activity {
 
         TextView counts = new TextView(this);
         counts.setTextColor(COLOR_MUTED);
-        counts.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        counts.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
         counts.setPadding(0, dp(10), 0, dp(4));
         if (repoInfo != null) {
             counts.setText(repoInfo.dirtyCount + (repoInfo.dirtyCount == 1 ? " changed file" : " changed files")
@@ -1583,7 +1654,7 @@ public final class GitHubActivity extends Activity {
             TextView warning = new TextView(this);
             warning.setText("Merge conflicts detected. Resolve each file, then stage it to mark it resolved.");
             warning.setTextColor(COLOR_WARNING);
-            warning.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            warning.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
             warning.setLineSpacing(0f, 1.12f);
             warning.setPadding(dp(12), dp(10), dp(12), dp(10));
             warning.setBackground(rounded(0xFF2B2110, dp(11), COLOR_WARNING, dp(1)));
@@ -1601,7 +1672,7 @@ public final class GitHubActivity extends Activity {
             TextView note = new TextView(this);
             note.setText("Showing first " + shown + " of " + statusItems.size() + " changed files.");
             note.setTextColor(COLOR_MUTED);
-            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
             note.setPadding(0, dp(8), 0, 0);
             page.addView(note);
         }
@@ -1621,7 +1692,7 @@ public final class GitHubActivity extends Activity {
 
         TextView badge = new TextView(this);
         badge.setText(String.valueOf(item.code()));
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
         badge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         badge.setGravity(Gravity.CENTER);
         int fg;
@@ -1660,7 +1731,7 @@ public final class GitHubActivity extends Activity {
         String dir = slash >= 0 ? p.substring(0, slash) : "";
         name.setText(baseName);
         name.setTextColor(COLOR_TEXT);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -1675,7 +1746,7 @@ public final class GitHubActivity extends Activity {
         }
         sub.setText(label);
         sub.setTextColor(COLOR_MUTED);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
@@ -1867,7 +1938,7 @@ public final class GitHubActivity extends Activity {
         final CheckBox stageAll = new CheckBox(this);
         stageAll.setText("Stage all changes before committing");
         stageAll.setTextColor(COLOR_TEXT);
-        stageAll.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        stageAll.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
         stageAll.setChecked(!hasStaged);
         stageAll.setButtonTintList(ColorStateList.valueOf(COLOR_ACCENT));
         LinearLayout.LayoutParams cbParams = new LinearLayout.LayoutParams(
@@ -1880,7 +1951,7 @@ public final class GitHubActivity extends Activity {
                 + (repoInfo == null ? 0 : repoInfo.unstagedCount) + " unstaged • "
                 + "author: " + userName + " <" + userEmail + ">");
         info.setTextColor(COLOR_MUTED);
-        info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        info.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         info.setLineSpacing(0f, 1.12f);
         LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -1929,7 +2000,7 @@ public final class GitHubActivity extends Activity {
         TextView hint = new TextView(this);
         hint.setText("Saved locally in this repository's .git/config.");
         hint.setTextColor(COLOR_MUTED);
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         hp.topMargin = dp(10);
@@ -2016,7 +2087,7 @@ public final class GitHubActivity extends Activity {
         heading.setText(repoInfo != null && !repoInfo.detached
                 ? "Commits on " + repoInfo.branch : "Commit history");
         heading.setTextColor(COLOR_TEXT);
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(16f));
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         page.addView(heading);
 
@@ -2024,7 +2095,7 @@ public final class GitHubActivity extends Activity {
         subtitle.setText("Most recent " + commits.size() + (commits.size() == 1 ? " commit" : " commits")
                 + " • tap to view the full diff");
         subtitle.setTextColor(COLOR_MUTED);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
         subtitle.setPadding(0, dp(4), 0, dp(10));
         page.addView(subtitle);
 
@@ -2052,14 +2123,14 @@ public final class GitHubActivity extends Activity {
             TextView hash = new TextView(this);
             hash.setText(commit.shortHash);
             hash.setTextColor(COLOR_ACCENT);
-            hash.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            hash.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
             hash.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             top.addView(hash);
 
             TextView date = new TextView(this);
             date.setText(commit.date);
             date.setTextColor(COLOR_MUTED);
-            date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            date.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
             date.setGravity(Gravity.END);
             top.addView(date, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -2068,7 +2139,7 @@ public final class GitHubActivity extends Activity {
             TextView subject = new TextView(this);
             subject.setText(commit.subject);
             subject.setTextColor(COLOR_TEXT);
-            subject.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            subject.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
             subject.setTypeface(Typeface.DEFAULT_BOLD);
             subject.setMaxLines(2);
             subject.setEllipsize(TextUtils.TruncateAt.END);
@@ -2081,7 +2152,7 @@ public final class GitHubActivity extends Activity {
             TextView author = new TextView(this);
             author.setText(commit.author);
             author.setTextColor(COLOR_MUTED);
-            author.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            author.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
             author.setPadding(0, dp(3), 0, 0);
             row.addView(author);
 
@@ -2131,7 +2202,7 @@ public final class GitHubActivity extends Activity {
             TextView title = new TextView(this);
             title.setText("No GitHub remote");
             title.setTextColor(COLOR_TEXT);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(15f));
             title.setTypeface(Typeface.DEFAULT_BOLD);
             card.addView(title);
             TextView body = new TextView(this);
@@ -2139,7 +2210,7 @@ public final class GitHubActivity extends Activity {
                     ? "The current remote is not a github.com repository:\n" + repoInfo.remoteUrl
                     : "This repository has no remote named origin. Add a GitHub remote to list pull requests and issues.");
             body.setTextColor(COLOR_MUTED);
-            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
             body.setLineSpacing(0f, 1.15f);
             LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -2161,7 +2232,7 @@ public final class GitHubActivity extends Activity {
         TextView meta = new TextView(this);
         meta.setText("Repository: " + repoInfo.repoSlug + "  •  using gh");
         meta.setTextColor(COLOR_MUTED);
-        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         meta.setPadding(0, dp(10), 0, dp(8));
         page.addView(meta);
 
@@ -2178,7 +2249,7 @@ public final class GitHubActivity extends Activity {
             TextView text = new TextView(this);
             text.setText(githubMode == 0 ? "Loading open pull requests with gh…" : "Loading open issues with gh…");
             text.setTextColor(COLOR_MUTED);
-            text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            text.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             tp.setMarginStart(dp(10));
@@ -2190,13 +2261,13 @@ public final class GitHubActivity extends Activity {
             TextView title = new TextView(this);
             title.setText(githubMode == 0 ? "Could not load pull requests" : "Could not load issues");
             title.setTextColor(COLOR_RED);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
             title.setTypeface(Typeface.DEFAULT_BOLD);
             card.addView(title);
             TextView body = new TextView(this);
             body.setText(error);
             body.setTextColor(COLOR_MUTED);
-            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
             body.setTypeface(Typeface.MONOSPACE);
             body.setLineSpacing(0f, 1.12f);
             body.setMaxLines(12);
@@ -2247,7 +2318,7 @@ public final class GitHubActivity extends Activity {
     private TextView makeSegment(String label, boolean selected, View.OnClickListener listener) {
         TextView view = new TextView(this);
         view.setText(label);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11f));
         view.setTypeface(Typeface.DEFAULT_BOLD);
         view.setLetterSpacing(0.03f);
         view.setGravity(Gravity.CENTER);
@@ -2341,7 +2412,7 @@ public final class GitHubActivity extends Activity {
         TextView number = new TextView(this);
         number.setText("#" + pr.number);
         number.setTextColor(COLOR_ACCENT);
-        number.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        number.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
         number.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         row.addView(number, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -2356,7 +2427,7 @@ public final class GitHubActivity extends Activity {
         TextView title = new TextView(this);
         title.setText(pr.title);
         title.setTextColor(COLOR_TEXT);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -2372,7 +2443,7 @@ public final class GitHubActivity extends Activity {
         TextView subtitle = new TextView(this);
         subtitle.setText(sub);
         subtitle.setTextColor(pr.draft ? COLOR_WARNING : COLOR_MUTED);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         subtitle.setSingleLine(true);
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
@@ -2399,7 +2470,7 @@ public final class GitHubActivity extends Activity {
         TextView number = new TextView(this);
         number.setText("#" + issue.number);
         number.setTextColor(COLOR_PURPLE);
-        number.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        number.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
         number.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         row.addView(number, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -2414,7 +2485,7 @@ public final class GitHubActivity extends Activity {
         TextView title = new TextView(this);
         title.setText(issue.title);
         title.setTextColor(COLOR_TEXT);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -2427,7 +2498,7 @@ public final class GitHubActivity extends Activity {
         TextView subtitle = new TextView(this);
         subtitle.setText(sub);
         subtitle.setTextColor(COLOR_MUTED);
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         subtitle.setSingleLine(true);
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
@@ -2539,7 +2610,7 @@ public final class GitHubActivity extends Activity {
         TextView context = new TextView(this);
         context.setText("@".concat(repoInfo.repoSlug) + "  •  " + head + " → " + defaultBase);
         context.setTextColor(COLOR_MUTED);
-        context.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        context.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
         context.setTypeface(Typeface.MONOSPACE);
         context.setPadding(0, 0, 0, dp(10));
         body.addView(context);
@@ -2567,7 +2638,7 @@ public final class GitHubActivity extends Activity {
         final CheckBox pushFirst = new CheckBox(this);
         pushFirst.setText("Push " + head + " to origin first");
         pushFirst.setTextColor(COLOR_TEXT);
-        pushFirst.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        pushFirst.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
         pushFirst.setChecked(!repoInfo.hasUpstream || repoInfo.ahead > 0);
         pushFirst.setButtonTintList(ColorStateList.valueOf(COLOR_ACCENT));
         LinearLayout.LayoutParams cbParams = new LinearLayout.LayoutParams(
@@ -2658,6 +2729,831 @@ public final class GitHubActivity extends Activity {
         builder.show();
     }
 
+    // ------------------------------------------------------------ releases tab
+
+    private View buildReleasesView() {
+        ScrollView scroll = makePageScroll();
+        LinearLayout page = makePage();
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView heading = new TextView(this);
+        heading.setText("Releases");
+        heading.setTextColor(COLOR_TEXT);
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(16f));
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        topRow.addView(heading, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView newRelease = makePillButton("NEW RELEASE", true, v -> openCreateReleaseDialog());
+        newRelease.setAlpha(repoInfo != null && repoInfo.repoSlug != null ? 1f : 0.42f);
+        topRow.addView(newRelease);
+        page.addView(topRow);
+
+        if (repoInfo == null || repoInfo.repoSlug == null) {
+            LinearLayout card = makeCard();
+            TextView title = new TextView(this);
+            title.setText("No GitHub remote");
+            title.setTextColor(COLOR_TEXT);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(15f));
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            card.addView(title);
+            TextView body = new TextView(this);
+            body.setText(repoInfo != null && repoInfo.remoteUrl != null
+                    ? "The current remote is not a github.com repository:\n" + repoInfo.remoteUrl
+                    : "This repository has no remote named origin. Add a GitHub remote to view and create releases.");
+            body.setTextColor(COLOR_MUTED);
+            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
+            body.setLineSpacing(0f, 1.15f);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            bp.topMargin = dp(6);
+            card.addView(body, bp);
+            page.addView(card);
+            scroll.addView(page, new ScrollView.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            return scroll;
+        }
+
+        TextView meta = new TextView(this);
+        meta.setText("Repository: " + repoInfo.repoSlug + "  •  using gh");
+        meta.setTextColor(COLOR_MUTED);
+        meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
+        meta.setPadding(0, dp(9), 0, dp(7));
+        page.addView(meta);
+
+        if (releasesLoading && !releasesLoaded) {
+            LinearLayout loadingCard = makeCard();
+            loadingCard.setOrientation(LinearLayout.HORIZONTAL);
+            loadingCard.setGravity(Gravity.CENTER_VERTICAL);
+            ProgressBar progress = new ProgressBar(this);
+            progress.setIndeterminate(true);
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                progress.setIndeterminateTintList(ColorStateList.valueOf(COLOR_ACCENT));
+            }
+            loadingCard.addView(progress, new LinearLayout.LayoutParams(dp(18), dp(18)));
+            TextView text = new TextView(this);
+            text.setText("Loading releases with gh…");
+            text.setTextColor(COLOR_MUTED);
+            text.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            tp.setMarginStart(dp(10));
+            loadingCard.addView(text, tp);
+            page.addView(loadingCard);
+        } else if (releasesError != null && !releasesLoaded) {
+            LinearLayout card = makeCard();
+            card.setBackground(rounded(COLOR_SURFACE, dp(13), COLOR_RED, dp(1)));
+            TextView title = new TextView(this);
+            title.setText("Could not load releases");
+            title.setTextColor(COLOR_RED);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            card.addView(title);
+            TextView body = new TextView(this);
+            body.setText(releasesError);
+            body.setTextColor(COLOR_MUTED);
+            body.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
+            body.setTypeface(Typeface.MONOSPACE);
+            body.setLineSpacing(0f, 1.12f);
+            body.setMaxLines(12);
+            body.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            bp.topMargin = dp(6);
+            card.addView(body, bp);
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            ap.topMargin = dp(10);
+            card.addView(actions, ap);
+            actions.addView(makePillButton("RETRY", false, v -> loadReleases(true)));
+            addPillSpacing(actions);
+            actions.addView(makePillButton("CHECK GH AUTH", false, v -> showAuthStatusDialog()));
+            page.addView(card);
+        } else if (releases.isEmpty()) {
+            page.addView(makeEmptyCard(R.drawable.ic_gh_branch, COLOR_MUTED,
+                    "No releases yet",
+                    "Create a release and select files from this repository or your device to upload as assets."));
+        } else {
+            for (final GitService.ReleaseItem release : releases) {
+                page.addView(makeReleaseRow(release));
+            }
+        }
+
+        scroll.addView(page, new ScrollView.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    private View makeReleaseRow(final GitService.ReleaseItem release) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(12), dp(9), dp(11), dp(9));
+        row.setBackground(rounded(COLOR_SURFACE, dp(12), COLOR_BORDER, dp(1)));
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tag = new TextView(this);
+        tag.setText(isEmpty(release.tagName) ? "untagged" : release.tagName);
+        tag.setTextColor(COLOR_ACCENT);
+        tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
+        tag.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tag.setSingleLine(true);
+        tag.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        top.addView(tag, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView status = new TextView(this);
+        int statusColor;
+        int statusBg;
+        if (release.draft) {
+            status.setText("DRAFT");
+            statusColor = COLOR_WARNING;
+            statusBg = 0xFF2D2310;
+        } else if (release.prerelease) {
+            status.setText("PRE-RELEASE");
+            statusColor = COLOR_PURPLE;
+            statusBg = 0xFF2A1D3D;
+        } else {
+            status.setText("PUBLISHED");
+            statusColor = COLOR_GREEN;
+            statusBg = 0xFF102A1B;
+        }
+        status.setTextColor(statusColor);
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(10f));
+        status.setTypeface(Typeface.DEFAULT_BOLD);
+        status.setLetterSpacing(0.03f);
+        status.setPadding(dp(7), dp(3), dp(7), dp(3));
+        status.setBackground(rounded(statusBg, dp(6), 0, 0));
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        statusParams.setMarginStart(dp(8));
+        top.addView(status, statusParams);
+        row.addView(top);
+
+        String displayName = release.displayName();
+        if (!isEmpty(displayName) && !displayName.equals(release.tagName)) {
+            TextView title = new TextView(this);
+            title.setText(displayName);
+            title.setTextColor(COLOR_TEXT);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13.5f));
+            title.setTypeface(Typeface.DEFAULT_BOLD);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            tp.topMargin = dp(3);
+            row.addView(title, tp);
+        }
+
+        StringBuilder sub = new StringBuilder();
+        if (!isEmpty(release.author)) sub.append('@').append(release.author);
+        if (!isEmpty(release.dateLabel())) {
+            if (sub.length() > 0) sub.append("  •  ");
+            sub.append(release.dateLabel());
+        }
+        if (sub.length() > 0) sub.append("  •  ");
+        sub.append(release.assets.size())
+                .append(release.assets.size() == 1 ? " asset" : " assets");
+        long totalAssetBytes = 0L;
+        for (GitService.ReleaseAsset asset : release.assets) {
+            totalAssetBytes += Math.max(0L, asset.size);
+        }
+        if (totalAssetBytes > 0) sub.append(" (").append(formatSize(totalAssetBytes)).append(')');
+        TextView subtitle = new TextView(this);
+        subtitle.setText(sub);
+        subtitle.setTextColor(COLOR_MUTED);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11f));
+        subtitle.setSingleLine(true);
+        subtitle.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        subtitleParams.topMargin = dp(3);
+        row.addView(subtitle, subtitleParams);
+
+        if (!release.assets.isEmpty()) {
+            StringBuilder names = new StringBuilder();
+            int limit = Math.min(release.assets.size(), 3);
+            for (int i = 0; i < limit; i++) {
+                if (i > 0) names.append(", ");
+                names.append(release.assets.get(i).name);
+            }
+            if (release.assets.size() > limit) {
+                names.append(" +").append(release.assets.size() - limit).append(" more");
+            }
+            TextView assetNames = new TextView(this);
+            assetNames.setText(names);
+            assetNames.setTextColor(COLOR_MUTED);
+            assetNames.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(10.5f));
+            assetNames.setTypeface(Typeface.MONOSPACE);
+            assetNames.setSingleLine(true);
+            assetNames.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            np.topMargin = dp(2);
+            row.addView(assetNames, np);
+        }
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(7);
+        row.setLayoutParams(lp);
+        row.setOnClickListener(v -> showReleaseActions(release));
+        return row;
+    }
+
+    private void loadReleases(boolean force) {
+        if (repoRoot == null || repoInfo == null || isEmpty(repoInfo.repoSlug)) return;
+        if (!force && releasesLoaded) return;
+        final String root = repoRoot;
+        final String slug = repoInfo.repoSlug;
+        final int epoch = repoEpoch;
+        final int generation = ++releasesLoadGeneration;
+        releasesLoading = true;
+        releasesError = null;
+        if (selectedTab == TAB_RELEASES) renderContent();
+
+        executor.execute(() -> {
+            List<GitService.ReleaseItem> loaded = null;
+            String error = null;
+            try {
+                loaded = GitService.listReleases(root, slug);
+            } catch (Exception e) {
+                error = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            final List<GitService.ReleaseItem> finalLoaded = loaded;
+            final String finalError = error;
+            mainHandler.post(() -> {
+                if (destroyed || generation != releasesLoadGeneration || epoch != repoEpoch
+                        || repoRoot == null || !repoRoot.equals(root)) {
+                    return;
+                }
+                releasesLoading = false;
+                if (finalError != null) {
+                    releasesError = finalError;
+                } else {
+                    releases = finalLoaded == null ? new ArrayList<>() : finalLoaded;
+                    releasesLoaded = true;
+                    releasesError = null;
+                }
+                if (selectedTab == TAB_RELEASES) renderContent();
+            });
+        });
+    }
+
+    private void showReleaseActions(final GitService.ReleaseItem release) {
+        final List<String> labels = new ArrayList<>();
+        final List<String> actions = new ArrayList<>();
+        labels.add("Upload files to this release…");
+        actions.add("upload");
+        if (!isEmpty(release.body)) {
+            labels.add("View release notes");
+            actions.add("notes");
+        }
+        if (!isEmpty(release.url)) {
+            labels.add("Open on GitHub");
+            actions.add("open");
+            labels.add("Copy release URL");
+            actions.add("copyurl");
+        }
+        labels.add("Copy tag name");
+        actions.add("copytag");
+        new AlertDialog.Builder(this)
+                .setTitle(release.tagName)
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    String action = actions.get(which);
+                    if (action.equals("upload")) {
+                        showUploadReleaseDialog(release);
+                    } else if (action.equals("notes")) {
+                        showTextDialog(release.displayName(),
+                                isEmpty(release.body) ? "No release notes." : release.body, true);
+                    } else if (action.equals("open")) {
+                        openUrl(release.url);
+                    } else if (action.equals("copyurl")) {
+                        copyText("Release URL copied", release.url);
+                    } else if (action.equals("copytag")) {
+                        copyText("Tag copied", release.tagName);
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void openCreateReleaseDialog() {
+        if (guardBusy() || repoRoot == null || repoInfo == null) return;
+        if (isEmpty(repoInfo.repoSlug)) {
+            showInfo("No GitHub remote", "Add a github.com remote before creating a release.");
+            return;
+        }
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        TextView context = new TextView(this);
+        context.setText("@" + repoInfo.repoSlug
+                + (isEmpty(repoInfo.branch) ? "" : "  •  " + repoInfo.branch));
+        context.setTextColor(COLOR_MUTED);
+        context.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
+        context.setTypeface(Typeface.MONOSPACE);
+        context.setPadding(0, 0, 0, dp(8));
+        body.addView(context);
+
+        body.addView(makeDialogLabel("TAG"));
+        final EditText tagInput = makeInput("", "v1.2.3", true);
+        body.addView(tagInput);
+
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gap.topMargin = dp(10);
+        body.addView(makeDialogLabel("TITLE (OPTIONAL)"), gap);
+        final EditText titleInput = makeInput("", "Defaults to the tag name", true);
+        body.addView(titleInput);
+
+        LinearLayout.LayoutParams gap2 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gap2.topMargin = dp(10);
+        body.addView(makeDialogLabel("RELEASE NOTES (OPTIONAL)"), gap2);
+        final EditText notesInput = makeInput("", "Describe this release", false);
+        notesInput.setMinLines(2);
+        notesInput.setMaxLines(5);
+        notesInput.setGravity(Gravity.TOP | Gravity.START);
+        body.addView(notesInput);
+
+        LinearLayout.LayoutParams gap3 = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        gap3.topMargin = dp(10);
+        body.addView(makeDialogLabel("TARGET BRANCH OR COMMIT (OPTIONAL)"), gap3);
+        final EditText targetInput = makeInput(
+                repoInfo.detached ? "" : repoInfo.branch,
+                "Defaults to GitHub's default branch", true);
+        body.addView(targetInput);
+
+        LinearLayout flags = new LinearLayout(this);
+        flags.setOrientation(LinearLayout.HORIZONTAL);
+        final CheckBox draftBox = makeFormCheckBox("Draft", false);
+        final CheckBox prereleaseBox = makeFormCheckBox("Pre-release", false);
+        flags.addView(draftBox);
+        flags.addView(prereleaseBox);
+        LinearLayout.LayoutParams flagParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        flagParams.topMargin = dp(6);
+        body.addView(flags, flagParams);
+
+        LinearLayout.LayoutParams filesLabelParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        filesLabelParams.topMargin = dp(8);
+        body.addView(makeDialogLabel("RELEASE FILES (ASSETS)"), filesLabelParams);
+        final ReleaseFilePanel filePanel = new ReleaseFilePanel();
+        filePanel.attach(body);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("New release")
+                .setView(wrapScrollableDialogView(body))
+                .setPositiveButton("Create release", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String tag = tagInput.getText().toString().trim();
+            if (!isValidReleaseTag(tag)) {
+                Toast.makeText(this, "Enter a valid tag, for example v1.2.3", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String title = titleInput.getText().toString().trim();
+            String notes = notesInput.getText().toString();
+            String target = targetInput.getText().toString().trim();
+            boolean draft = draftBox.isChecked();
+            boolean prerelease = prereleaseBox.isChecked();
+            if (guardBusy()) return;
+            dialog.dismiss();
+            doCreateRelease(tag, title, notes, target, draft, prerelease,
+                    new ArrayList<>(filePanel.files));
+        });
+        focusDialogInput(dialog, tagInput);
+    }
+
+    private void showUploadReleaseDialog(final GitService.ReleaseItem release) {
+        if (guardBusy() || repoRoot == null) return;
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        TextView context = new TextView(this);
+        context.setText("Upload assets to " + (isEmpty(release.displayName())
+                ? release.tagName : release.displayName())
+                + "  •  " + release.tagName);
+        context.setTextColor(COLOR_MUTED);
+        context.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
+        context.setLineSpacing(0f, 1.1f);
+        context.setPadding(0, 0, 0, dp(8));
+        body.addView(context);
+
+        body.addView(makeDialogLabel("FILES TO UPLOAD"));
+        final ReleaseFilePanel filePanel = new ReleaseFilePanel();
+        filePanel.attach(body);
+
+        final CheckBox clobberBox = makeFormCheckBox(
+                "Overwrite existing assets with the same name", false);
+        LinearLayout.LayoutParams clobberParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clobberParams.topMargin = dp(7);
+        body.addView(clobberBox, clobberParams);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Upload release files")
+                .setView(wrapScrollableDialogView(body))
+                .setPositiveButton("Upload", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (filePanel.files.isEmpty()) {
+                Toast.makeText(this, "Select at least one file to upload", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (guardBusy()) return;
+            dialog.dismiss();
+            doUploadReleaseAssets(release.tagName, new ArrayList<>(filePanel.files),
+                    clobberBox.isChecked());
+        });
+    }
+
+    private CheckBox makeFormCheckBox(String text, boolean checked) {
+        CheckBox box = new CheckBox(this);
+        box.setText(text);
+        box.setTextColor(COLOR_TEXT);
+        box.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
+        box.setChecked(checked);
+        box.setButtonTintList(ColorStateList.valueOf(COLOR_ACCENT));
+        return box;
+    }
+
+    private void doCreateRelease(final String tag, final String title, final String notes,
+                                 final String target, final boolean draft, final boolean prerelease,
+                                 final List<String> files) {
+        if (guardBusy() || repoRoot == null) return;
+        final String root = repoRoot;
+        final int epoch = repoEpoch;
+        runTask(draft ? "Creating draft release" : "Creating release", () -> {
+            TermuxShell.Result result = GitService.createRelease(
+                    root, tag, title, notes, target, draft, prerelease, files);
+            if (!result.ok()) throw new IOException(result.failureText());
+            return result;
+        }, result -> {
+            if (repoRoot == null || !repoRoot.equals(root) || epoch != repoEpoch) return;
+            cleanupStagedReleaseFiles(files);
+            selectedTab = TAB_RELEASES;
+            cancelReleasesLoad();
+            releasesLoaded = false;
+            releasesError = null;
+            renderAll();
+            loadReleases(true);
+            showReleaseCreatedDialog(tag, result.outputTrimmed());
+        }, message -> {
+            if (repoRoot != null && repoRoot.equals(root) && epoch == repoEpoch) {
+                showError("Create release failed", message);
+            }
+        });
+    }
+
+    private void showReleaseCreatedDialog(String tag, String output) {
+        Matcher matcher = Pattern.compile("https?://\\S+").matcher(output == null ? "" : output);
+        String foundUrl = null;
+        while (matcher.find()) foundUrl = matcher.group();
+        if (foundUrl == null && repoInfo != null && !isEmpty(repoInfo.repoSlug)) {
+            foundUrl = "https://github.com/" + repoInfo.repoSlug + "/releases/tag/" + tag;
+        }
+        String message = isEmpty(output) ? "Release " + tag + " created." : output;
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("Release created")
+                .setMessage(message)
+                .setNegativeButton("Close", null);
+        if (foundUrl != null) {
+            final String finalUrl = foundUrl;
+            builder.setPositiveButton("Open on GitHub", (d, w) -> openUrl(finalUrl));
+            builder.setNeutralButton("Copy URL", (d, w) -> copyText("Release URL copied", finalUrl));
+        } else {
+            builder.setPositiveButton("OK", null);
+        }
+        builder.show();
+    }
+
+    private void doUploadReleaseAssets(final String tag, final List<String> files,
+                                       final boolean clobber) {
+        if (guardBusy() || repoRoot == null) return;
+        final String root = repoRoot;
+        final int epoch = repoEpoch;
+        runTask("Uploading release files", () -> {
+            TermuxShell.Result result = GitService.uploadReleaseAssets(root, tag, files, clobber);
+            if (!result.ok()) throw new IOException(result.failureText());
+            return result;
+        }, result -> {
+            if (repoRoot == null || !repoRoot.equals(root) || epoch != repoEpoch) return;
+            cleanupStagedReleaseFiles(files);
+            selectedTab = TAB_RELEASES;
+            cancelReleasesLoad();
+            releasesLoaded = false;
+            releasesError = null;
+            renderAll();
+            loadReleases(true);
+            String output = result.outputTrimmed();
+            showTextDialog("Upload complete",
+                    isEmpty(output) ? "Uploaded " + files.size()
+                            + (files.size() == 1 ? " file." : " files.") : output, true);
+        }, message -> {
+            if (repoRoot != null && repoRoot.equals(root) && epoch == repoEpoch) {
+                showError("Upload failed", message);
+            }
+        });
+    }
+
+    private void launchReleaseRepoPicker(ReleaseFileSelectionCallback callback) {
+        if (repoRoot == null) return;
+        pendingReleaseFileSelection = callback;
+        Intent intent = new Intent(this, ReleaseFilePickerActivity.class);
+        intent.putExtra(ReleaseFilePickerActivity.EXTRA_ROOT, repoRoot);
+        startActivityForResult(intent, REQUEST_PICK_RELEASE_REPO_FILES);
+    }
+
+    private void launchReleaseDevicePicker(ReleaseFileSelectionCallback callback) {
+        pendingReleaseFileSelection = callback;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(intent, REQUEST_PICK_RELEASE_DEVICE_FILES);
+    }
+
+    private List<String> stageDeviceReleaseFiles(List<Uri> uris) throws IOException {
+        File batchDir = new File(new File(getCacheDir(), "release_assets"),
+                String.valueOf(System.currentTimeMillis()));
+        if (!batchDir.mkdirs() && !batchDir.isDirectory()) {
+            throw new IOException("Could not create temporary release folder.");
+        }
+        List<String> staged = new ArrayList<>();
+        int index = 0;
+        for (Uri uri : uris) {
+            index++;
+            String displayName = queryDisplayName(uri);
+            String assetName = sanitizeAssetName(displayName, index);
+            File target = uniqueAssetFile(batchDir, assetName);
+            InputStream in = getContentResolver().openInputStream(uri);
+            if (in == null) throw new IOException("Could not open " + assetName);
+            try (InputStream input = in; OutputStream output = new FileOutputStream(target)) {
+                byte[] buffer = new byte[32768];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, read);
+                }
+            }
+            staged.add(target.getAbsolutePath());
+        }
+        if (staged.isEmpty()) throw new IOException("No files were selected.");
+        return staged;
+    }
+
+    private String queryDisplayName(Uri uri) {
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri,
+                    new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (column >= 0) return cursor.getString(column);
+            }
+        } catch (Exception ignored) {
+            // Fall back to the last path segment.
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        String last = uri == null ? null : uri.getLastPathSegment();
+        return last == null ? "" : last;
+    }
+
+    private static String sanitizeAssetName(String name, int index) {
+        String value = name == null ? "" : name;
+        int slash = Math.max(value.lastIndexOf('/'), value.lastIndexOf('\\'));
+        if (slash >= 0) value = value.substring(slash + 1);
+        StringBuilder clean = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            clean.append(Character.isISOControl(c) ? '_' : c);
+        }
+        value = clean.toString().trim();
+        if (value.isEmpty() || value.equals(".") || value.equals("..")) {
+            value = "asset-" + index;
+        }
+        if (value.length() > 180) value = value.substring(0, 180);
+        return value;
+    }
+
+    private static File uniqueAssetFile(File dir, String name) {
+        File candidate = new File(dir, name);
+        if (!candidate.exists()) return candidate;
+        String base = name;
+        String extension = "";
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) {
+            base = name.substring(0, dot);
+            extension = name.substring(dot);
+        }
+        int suffix = 1;
+        while (candidate.exists()) {
+            candidate = new File(dir, base + "-" + suffix + extension);
+            suffix++;
+        }
+        return candidate;
+    }
+
+    private void cleanupStagedReleaseFiles(List<String> files) {
+        if (files == null || files.isEmpty()) return;
+        File cacheRoot = new File(getCacheDir(), "release_assets");
+        String prefix;
+        try {
+            prefix = cacheRoot.getCanonicalPath() + File.separator;
+        } catch (IOException e) {
+            return;
+        }
+        for (String path : files) {
+            if (path == null) continue;
+            File file = new File(path);
+            String canonical;
+            try {
+                canonical = file.getCanonicalPath();
+            } catch (IOException e) {
+                continue;
+            }
+            if (!canonical.startsWith(prefix)) continue;
+            if (file.delete()) {
+                File parent = file.getParentFile();
+                if (parent != null && parent.isDirectory()) {
+                    File[] children = parent.listFiles();
+                    if (children == null || children.length == 0) parent.delete();
+                }
+            }
+        }
+    }
+
+    private static boolean isValidReleaseTag(String tag) {
+        if (tag == null || tag.isEmpty() || tag.startsWith("-") || tag.endsWith("/")
+                || tag.contains("..")) {
+            return false;
+        }
+        for (int i = 0; i < tag.length(); i++) {
+            char c = tag.charAt(i);
+            if (Character.isWhitespace(c) || Character.isISOControl(c)
+                    || "~^:?*[\\".indexOf(c) >= 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private View wrapScrollableDialogView(View view) {
+        ScrollView scroll = new ScrollView(this);
+        FrameLayout frame = new FrameLayout(this);
+        frame.setPadding(dp(22), dp(8), dp(22), 0);
+        frame.addView(view, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        scroll.addView(frame, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    private static String canonicalPath(File file) {
+        try {
+            return file.getCanonicalPath();
+        } catch (IOException e) {
+            return file.getAbsolutePath();
+        }
+    }
+
+    private final class ReleaseFilePanel {
+        final List<String> files = new ArrayList<>();
+        LinearLayout listContainer;
+
+        void attach(LinearLayout body) {
+            listContainer = new LinearLayout(GitHubActivity.this);
+            listContainer.setOrientation(LinearLayout.VERTICAL);
+            body.addView(listContainer, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout buttons = new LinearLayout(GitHubActivity.this);
+            buttons.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            bp.topMargin = dp(7);
+            body.addView(buttons, bp);
+            buttons.addView(makePillButton("ADD FROM REPO", false, v -> {
+                if (guardBusy()) return;
+                launchReleaseRepoPicker(this::addFiles);
+            }));
+            addPillSpacing(buttons);
+            buttons.addView(makePillButton("PICK FILES", false, v -> {
+                if (guardBusy()) return;
+                launchReleaseDevicePicker(this::addFiles);
+            }));
+            render();
+        }
+
+        void addFiles(List<String> paths) {
+            if (paths == null) return;
+            for (String path : paths) {
+                if (path == null || path.trim().isEmpty()) continue;
+                File file = new File(path);
+                if (!file.isFile()) continue;
+                String candidate = canonicalPath(file);
+                boolean exists = false;
+                for (String selected : files) {
+                    if (canonicalPath(new File(selected)).equals(candidate)) {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) files.add(file.getAbsolutePath());
+            }
+            render();
+        }
+
+        void render() {
+            if (listContainer == null) return;
+            listContainer.removeAllViews();
+            if (files.isEmpty()) {
+                TextView empty = new TextView(GitHubActivity.this);
+                empty.setText("No files selected yet. Add files from this repository or pick files from your device.");
+                empty.setTextColor(COLOR_MUTED);
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
+                empty.setLineSpacing(0f, 1.12f);
+                empty.setPadding(dp(10), dp(9), dp(10), dp(9));
+                empty.setBackground(rounded(COLOR_SURFACE, dp(9), COLOR_BORDER, dp(1)));
+                listContainer.addView(empty, new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                return;
+            }
+            for (int i = 0; i < files.size(); i++) {
+                final int removeIndex = i;
+                final File file = new File(files.get(i));
+                LinearLayout row = new LinearLayout(GitHubActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(8), dp(7), dp(7), dp(7));
+                row.setBackground(rounded(COLOR_SURFACE_2, dp(8), COLOR_BORDER, dp(1)));
+
+                ImageView icon = new ImageView(GitHubActivity.this);
+                icon.setImageResource(R.drawable.ic_gh_file);
+                icon.setColorFilter(file.isFile() ? COLOR_GREEN : COLOR_RED);
+                row.addView(icon, new LinearLayout.LayoutParams(dp(17), dp(17)));
+
+                LinearLayout texts = new LinearLayout(GitHubActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                tp.setMarginStart(dp(8));
+                row.addView(texts, tp);
+
+                TextView name = new TextView(GitHubActivity.this);
+                name.setText(file.getName());
+                name.setTextColor(COLOR_TEXT);
+                name.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
+                name.setTypeface(Typeface.DEFAULT_BOLD);
+                name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                texts.addView(name);
+
+                TextView size = new TextView(GitHubActivity.this);
+                size.setText(file.isFile() ? formatSize(file.length()) : "File is missing");
+                size.setTextColor(file.isFile() ? COLOR_MUTED : COLOR_RED);
+                size.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(10.5f));
+                texts.addView(size);
+
+                TextView remove = new TextView(GitHubActivity.this);
+                remove.setText("REMOVE");
+                remove.setTextColor(COLOR_RED);
+                remove.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(9.5f));
+                remove.setTypeface(Typeface.DEFAULT_BOLD);
+                remove.setPadding(dp(7), dp(5), dp(4), dp(5));
+                remove.setOnClickListener(v -> {
+                    if (removeIndex >= 0 && removeIndex < files.size()) {
+                        files.remove(removeIndex);
+                        render();
+                    }
+                });
+                row.addView(remove);
+
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                lp.bottomMargin = dp(5);
+                listContainer.addView(row, lp);
+            }
+        }
+    }
+
     // ------------------------------------------------------------ files tab
 
     private View buildFilesView() {
@@ -2674,7 +3570,7 @@ public final class GitHubActivity extends Activity {
         TextView pathView = new TextView(this);
         pathView.setText(displayRelativePath(browseDir));
         pathView.setTextColor(COLOR_TEXT);
-        pathView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        pathView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
         pathView.setTypeface(Typeface.MONOSPACE);
         pathView.setSingleLine(true);
         pathView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -2710,7 +3606,7 @@ public final class GitHubActivity extends Activity {
         TextView hint = new TextView(this);
         hint.setText("Tap a file to open it in the built-in editor. .git internals are hidden.");
         hint.setTextColor(COLOR_MUTED);
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         hint.setPadding(0, dp(8), 0, dp(10));
         page.addView(hint);
 
@@ -2751,7 +3647,7 @@ public final class GitHubActivity extends Activity {
             TextView note = new TextView(this);
             note.setText("Showing first " + shown + " of " + entries.size() + " entries in this folder.");
             note.setTextColor(COLOR_MUTED);
-            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
             note.setPadding(0, dp(8), 0, 0);
             page.addView(note);
         }
@@ -2791,7 +3687,7 @@ public final class GitHubActivity extends Activity {
         TextView name = new TextView(this);
         name.setText(entry.getName());
         name.setTextColor(COLOR_TEXT);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(14f));
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setSingleLine(true);
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -2810,7 +3706,7 @@ public final class GitHubActivity extends Activity {
         if (changed) detail += "  •  changed";
         sub.setText(detail);
         sub.setTextColor(changed ? COLOR_WARNING : COLOR_MUTED);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         sub.setSingleLine(true);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -2944,7 +3840,7 @@ public final class GitHubActivity extends Activity {
         TextView titleView = new TextView(this);
         titleView.setText(title);
         titleView.setTextColor(COLOR_TEXT);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(16f));
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
         titleView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
@@ -2955,7 +3851,7 @@ public final class GitHubActivity extends Activity {
         TextView bodyView = new TextView(this);
         bodyView.setText(message);
         bodyView.setTextColor(COLOR_MUTED);
-        bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
         bodyView.setGravity(Gravity.CENTER);
         bodyView.setLineSpacing(0f, 1.15f);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
@@ -2969,7 +3865,7 @@ public final class GitHubActivity extends Activity {
         TextView label = new TextView(this);
         label.setText(text);
         label.setTextColor(COLOR_MUTED);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(10.5f));
         label.setTypeface(Typeface.DEFAULT_BOLD);
         label.setLetterSpacing(0.08f);
         label.setPadding(dp(2), 0, dp(2), dp(5));
@@ -2983,7 +3879,7 @@ public final class GitHubActivity extends Activity {
         input.setHint(hint == null ? "" : hint);
         input.setHintTextColor(COLOR_MUTED);
         input.setTextColor(COLOR_TEXT);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(15f));
         input.setTypeface(Typeface.MONOSPACE);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                 | (singleLine ? 0 : InputType.TYPE_TEXT_FLAG_MULTI_LINE));
@@ -3029,7 +3925,7 @@ public final class GitHubActivity extends Activity {
         TextView textView = new TextView(this);
         textView.setText(body);
         textView.setTextColor(COLOR_TEXT);
-        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
         textView.setTypeface(Typeface.MONOSPACE);
         textView.setLineSpacing(0f, 1.14f);
         textView.setTextIsSelectable(true);

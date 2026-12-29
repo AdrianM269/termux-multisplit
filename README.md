@@ -54,7 +54,9 @@ Asset Studio is available from the same **App Build** menu. **Open Asset Studio*
 - The built-in text editor handles UTF-8 text files up to 2 MB, preserves UTF-8 BOM and CRLF line endings, creates new files from the **Files** tab, warns before discarding unsaved edits, and tracks changed files against `git status`.
 - **Branches** lists local and remote branches, checks out or creates branches, and lets you start a pull request from a feature branch.
 - The **GitHub** tab uses `gh pr list` / `gh issue list` for open pull requests and issues, opens them on GitHub, checks out a PR with `gh pr checkout`, and creates a PR with `gh pr create` (optionally pushing the current branch first). If `gh auth status` is not signed in, the onboarding card offers a **Sign in with gh** action that opens `gh auth login` inside Termux.
-- If the selected repo has no `github.com` remote, local Git features still work and the GitHub tab explains that no GitHub remote is configured.
+- The **Releases** tab lists up to 30 releases with their tag, status, date, and assets using the GitHub API through `gh`. **New Release** creates a release with `gh release create` (tag, optional title/notes, target branch or commit, draft and pre-release options). Both new releases and existing releases can upload selected files with `gh release upload` (optionally overwriting same-name assets). Files can be picked from the repository with a multi-select file browser (including build outputs) or from device storage through Android's document picker; device files are staged in the app cache for upload and cleaned up after success.
+- The GitHub split uses a slightly compact UI scale so the dashboard, five tabs, lists, diffs, editor, and pickers fit smaller screens cleanly.
+- If the selected repo has no `github.com` remote, local Git features still work and the GitHub and Releases tabs explain that no GitHub remote is configured.
 
 ## Shizuku privileged installer and capability-test splits
 

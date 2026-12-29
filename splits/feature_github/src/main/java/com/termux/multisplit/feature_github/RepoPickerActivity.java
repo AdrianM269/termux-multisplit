@@ -46,8 +46,14 @@ public final class RepoPickerActivity extends Activity {
     private boolean showHidden = false;
     private FolderAdapter adapter;
 
+    private static final float UI_SCALE = 0.9f;
+
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return Math.round(value * getResources().getDisplayMetrics().density * UI_SCALE);
+    }
+
+    private float sp(float value) {
+        return value * UI_SCALE;
     }
 
     @Override
@@ -82,14 +88,14 @@ public final class RepoPickerActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("Choose folder");
         title.setTextColor(COLOR_TEXT);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(19f));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         topBar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         hiddenToggle = new TextView(this);
         hiddenToggle.setText("SHOW HIDDEN");
         hiddenToggle.setTextColor(COLOR_MUTED);
-        hiddenToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        hiddenToggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         hiddenToggle.setTypeface(Typeface.DEFAULT_BOLD);
         hiddenToggle.setPadding(dp(10), dp(12), dp(10), dp(12));
         hiddenToggle.setOnClickListener(v -> {
@@ -109,14 +115,14 @@ public final class RepoPickerActivity extends Activity {
 
         pathView = new TextView(this);
         pathView.setTextColor(COLOR_TEXT);
-        pathView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        pathView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
         pathView.setTypeface(Typeface.MONOSPACE);
         pathView.setTextIsSelectable(true);
         header.addView(pathView);
 
         repoHint = new TextView(this);
         repoHint.setTextColor(COLOR_GREEN);
-        repoHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        repoHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12f));
         LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         hintParams.topMargin = dp(3);
@@ -219,7 +225,7 @@ public final class RepoPickerActivity extends Activity {
         TextView button = new TextView(this);
         button.setText(text);
         button.setAllCaps(true);
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(12.5f));
         button.setTextColor(COLOR_TEXT);
         button.setTypeface(Typeface.DEFAULT_BOLD);
         button.setGravity(Gravity.CENTER);
@@ -272,13 +278,13 @@ public final class RepoPickerActivity extends Activity {
 
                 TextView name = new TextView(RepoPickerActivity.this);
                 name.setTextColor(COLOR_TEXT);
-                name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+                name.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(15f));
                 name.setTag("name");
                 textColumn.addView(name);
 
                 TextView sub = new TextView(RepoPickerActivity.this);
                 sub.setTextColor(COLOR_MUTED);
-                sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
                 sub.setTag("sub");
                 textColumn.addView(sub);
             }

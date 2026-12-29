@@ -26,6 +26,7 @@ final class GitService {
     static final long TIMEOUT_LOCAL = 35;
     static final long TIMEOUT_NETWORK = 180;
     static final long TIMEOUT_GH = 60;
+    static final long TIMEOUT_UPLOAD = 600;
 
     private static final Pattern ANSI = Pattern.compile("\u001B\\[[0-9;?]*[ -/]*[@-~]");
     private static final int MAX_UNTRACKED_PREVIEW = 400 * 1024;
@@ -148,6 +149,36 @@ final class GitService {
         String labels;
         String updatedAt;
         String url;
+    }
+
+    static final class ReleaseAsset {
+        String name;
+        long size;
+        int downloads;
+        String url;
+    }
+
+    static final class ReleaseItem {
+        String tagName;
+        String name;
+        boolean draft;
+        boolean prerelease;
+        String createdAt;
+        String publishedAt;
+        String url;
+        String targetCommitish;
+        String body;
+        String author;
+        List<ReleaseAsset> assets = new ArrayList<>();
+
+        String displayName() {
+            return name == null || name.trim().isEmpty() ? tagName : name;
+        }
+
+        String dateLabel() {
+            if (publishedAt != null && !publishedAt.isEmpty()) return publishedAt;
+            return createdAt == null ? "" : createdAt;
+        }
     }
 
     static final class AuthInfo {
@@ -799,6 +830,128 @@ final class GitService {
         if (iso == null) return "";
         if (iso.length() >= 10) return iso.substring(0, 10);
         return iso;
+    }
+
+    // ------------------------------------------------------------ releases
+
+    static List<ReleaseItem> listReleases(String root, String slug) throws IOException {
+        if (slug == null || slug.trim().isEmpty()) {
+            throw new IOException("No GitHub repository is configured.");
+        }
+        TermuxShell.Result result = gh(root, TIMEOUT_GH,
+                "api", "repos/" + slug.trim() + "/releases?per_page=30");
+        if (!result.ok()) throw new IOException(result.failureText());
+        List<ReleaseItem> items = new ArrayList<>();
+        try {
+            String raw = result.outputTrimmed();
+            int start = raw.indexOf('[');
+            if (start > 0) raw = raw.substring(start);
+            JSONArray array = new JSONArray(raw);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) continue;
+                ReleaseItem item = new ReleaseItem();
+                item.tagName = object.optString("tag_name", "");
+                item.name = object.optString("name", "");
+                item.draft = object.optBoolean("draft", false);
+                item.prerelease = object.optBoolean("prerelease", false);
+                item.createdAt = shortDate(object.optString("created_at", ""));
+                item.publishedAt = shortDate(object.optString("published_at", ""));
+                item.url = object.optString("html_url", "");
+                item.targetCommitish = object.optString("target_commitish", "");
+                item.body = object.optString("body", "");
+                JSONObject author = object.optJSONObject("author");
+                item.author = author == null ? "" : author.optString("login", "");
+                JSONArray assets = object.optJSONArray("assets");
+                if (assets != null) {
+                    for (int j = 0; j < assets.length(); j++) {
+                        JSONObject assetObject = assets.optJSONObject(j);
+                        if (assetObject == null) continue;
+                        ReleaseAsset asset = new ReleaseAsset();
+                        asset.name = assetObject.optString("name", "");
+                        asset.size = assetObject.optLong("size", 0L);
+                        asset.downloads = assetObject.optInt("download_count", 0);
+                        asset.url = assetObject.optString("browser_download_url", "");
+                        item.assets.add(asset);
+                    }
+                }
+                if (item.url.isEmpty() && !item.tagName.isEmpty()) {
+                    item.url = "https://github.com/" + slug.trim() + "/releases/tag/" + item.tagName;
+                }
+                items.add(item);
+            }
+        } catch (Exception e) {
+            throw new IOException("Could not parse releases output: " + e.getMessage());
+        }
+        return items;
+    }
+
+    static TermuxShell.Result createRelease(String root, String tag, String title, String notes,
+                                            String target, boolean draft, boolean prerelease,
+                                            List<String> files) {
+        String cleanTag = tag == null ? "" : tag.trim();
+        if (cleanTag.isEmpty()) {
+            return new TermuxShell.Result(1, "Release tag cannot be empty.", false);
+        }
+        if (cleanTag.startsWith("-") || cleanTag.contains("\n") || cleanTag.contains("\r")) {
+            return new TermuxShell.Result(1, "Invalid release tag: " + cleanTag, false);
+        }
+        List<String> args = new ArrayList<>();
+        args.add("release");
+        args.add("create");
+        args.add(cleanTag);
+        String cleanTitle = title == null ? "" : title.trim();
+        if (!cleanTitle.isEmpty()) {
+            args.add("--title");
+            args.add(cleanTitle);
+        }
+        args.add("--notes");
+        args.add(notes == null ? "" : notes);
+        if (draft) args.add("--draft");
+        if (prerelease) args.add("--prerelease");
+        String cleanTarget = target == null ? "" : target.trim();
+        if (!cleanTarget.isEmpty()) {
+            if (cleanTarget.startsWith("-") || cleanTarget.contains("\n") || cleanTarget.contains("\r")) {
+                return new TermuxShell.Result(1, "Invalid target branch or commit.", false);
+            }
+            args.add("--target");
+            args.add(cleanTarget);
+        }
+        TermuxShell.Result fileError = appendReleaseFiles(args, files);
+        if (fileError != null) return fileError;
+        return gh(root, TIMEOUT_UPLOAD, args.toArray(new String[0]));
+    }
+
+    static TermuxShell.Result uploadReleaseAssets(String root, String tag, List<String> files,
+                                                   boolean clobber) {
+        String cleanTag = tag == null ? "" : tag.trim();
+        if (cleanTag.isEmpty() || cleanTag.startsWith("-")) {
+            return new TermuxShell.Result(1, "Invalid release tag.", false);
+        }
+        if (files == null || files.isEmpty()) {
+            return new TermuxShell.Result(1, "Select at least one file to upload.", false);
+        }
+        List<String> args = new ArrayList<>();
+        args.add("release");
+        args.add("upload");
+        args.add(cleanTag);
+        if (clobber) args.add("--clobber");
+        TermuxShell.Result fileError = appendReleaseFiles(args, files);
+        if (fileError != null) return fileError;
+        return gh(root, TIMEOUT_UPLOAD, args.toArray(new String[0]));
+    }
+
+    private static TermuxShell.Result appendReleaseFiles(List<String> args, List<String> files) {
+        if (files == null) return null;
+        for (String path : files) {
+            if (path == null || path.trim().isEmpty()) continue;
+            File file = new File(path);
+            if (!file.isFile()) {
+                return new TermuxShell.Result(1, "Release file not found: " + path, false);
+            }
+            args.add(file.getAbsolutePath());
+        }
+        return null;
     }
 
     // ------------------------------------------------------------ text files

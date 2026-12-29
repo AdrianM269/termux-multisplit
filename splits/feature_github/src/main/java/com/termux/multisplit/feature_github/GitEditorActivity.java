@@ -52,8 +52,14 @@ public final class GitEditorActivity extends Activity {
     private boolean hadBom;
     private String lineEnding = "\n";
 
+    private static final float UI_SCALE = 0.9f;
+
     private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+        return Math.round(value * getResources().getDisplayMetrics().density * UI_SCALE);
+    }
+
+    private float sp(float value) {
+        return value * UI_SCALE;
     }
 
     @Override
@@ -123,7 +129,7 @@ public final class GitEditorActivity extends Activity {
         TextView title = new TextView(this);
         title.setText(file.getName());
         title.setTextColor(COLOR_TEXT);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(17f));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setSingleLine(true);
         title.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
@@ -133,7 +139,7 @@ public final class GitEditorActivity extends Activity {
         TextView save = new TextView(this);
         save.setText("SAVE");
         save.setTextColor(COLOR_ACCENT);
-        save.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        save.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13f));
         save.setTypeface(Typeface.DEFAULT_BOLD);
         save.setLetterSpacing(0.08f);
         save.setPadding(dp(14), dp(12), dp(14), dp(12));
@@ -147,7 +153,7 @@ public final class GitEditorActivity extends Activity {
 
         subtitleView = new TextView(this);
         subtitleView.setTextColor(COLOR_MUTED);
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(11.5f));
         subtitleView.setPadding(dp(14), dp(8), dp(14), dp(8));
         subtitleView.setSingleLine(true);
         subtitleView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
@@ -162,7 +168,7 @@ public final class GitEditorActivity extends Activity {
         editor.setTextColor(COLOR_EDITOR_TEXT);
         editor.setHintTextColor(COLOR_MUTED);
         editor.setHint("Start typing…");
-        editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp(13.5f));
         editor.setTypeface(Typeface.MONOSPACE);
         editor.setGravity(Gravity.TOP | Gravity.START);
         editor.setInputType(InputType.TYPE_CLASS_TEXT
