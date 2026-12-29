@@ -93,7 +93,8 @@ final class BaseRebuilder {
             "android.permission.READ_EXTERNAL_STORAGE",
             "android.permission.WRITE_EXTERNAL_STORAGE",
             "android.permission.MANAGE_EXTERNAL_STORAGE",
-            "android.permission.READ_MEDIA_IMAGES"
+            "android.permission.READ_MEDIA_IMAGES",
+            "moe.shizuku.manager.permission.API_V23"
         )));
 
     private BaseRebuilder() {

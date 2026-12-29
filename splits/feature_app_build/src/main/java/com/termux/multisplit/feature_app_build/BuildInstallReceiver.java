@@ -7,6 +7,8 @@ import android.content.pm.PackageInstaller;
 import android.os.Build;
 import android.widget.Toast;
 
+import com.termux.multisplit.ShizukuBridge;
+
 /** Receives PackageInstaller confirmation/results for the App Build install button. */
 public final class BuildInstallReceiver extends BroadcastReceiver {
     @Override
@@ -18,6 +20,13 @@ public final class BuildInstallReceiver extends BroadcastReceiver {
         if (message == null) message = "unknown";
 
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            int sessionId = intent.getIntExtra(
+                PackageInstaller.EXTRA_SESSION_ID, PackageInstaller.SessionInfo.INVALID_ID);
+            if (ShizukuBridge.isPrivilegedActive()
+                && ShizukuBridge.handlePendingUserAction(sessionId)) {
+                BuildState.setInstallStatus("Confirming privileged install...");
+                return;
+            }
             BuildState.setInstallStatus("Confirm installation in the system dialog...");
             Intent confirm = null;
             if (Build.VERSION.SDK_INT >= 33) {

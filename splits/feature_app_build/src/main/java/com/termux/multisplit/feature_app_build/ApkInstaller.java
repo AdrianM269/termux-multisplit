@@ -9,6 +9,7 @@ import android.content.pm.PackageInstaller;
 import android.os.Build;
 
 import com.termux.multisplit.ApkManifest;
+import com.termux.multisplit.ShizukuBridge;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -76,17 +77,26 @@ final class ApkInstaller {
             }
         }
 
-        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+        boolean privileged = ShizukuBridge.prepare(context);
+        PackageInstaller installer = privileged
+            ? ShizukuBridge.getPackageInstaller(context)
+            : context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-        params.setAppPackageName(context.getPackageName());
-        params.setDontKillApp(true);
+        if (privileged) {
+            ShizukuBridge.configurePrivilegedSession(
+                context, params, context.getPackageName(), false);
+        } else {
+            params.setAppPackageName(context.getPackageName());
+            params.setDontKillApp(true);
+        }
 
         int sessionId = installer.createSession(params);
         boolean committed = false;
         try {
             PackageInstaller.Session session = installer.openSession(sessionId);
             try {
+                if (privileged) ShizukuBridge.wrapSession(session);
                 ApplicationInfo app = context.getApplicationInfo();
                 File baseFile = baseApk != null ? baseApk : new File(app.sourceDir);
                 writeEntry(session, baseFile, "base.apk");
@@ -106,6 +116,7 @@ final class ApkInstaller {
                     writeEntry(session, entry.getValue(), "split_" + entry.getKey() + ".apk");
                 }
 
+                if (privileged) ShizukuBridge.beforeCommit(context.getPackageName());
                 Intent callback = new Intent(context, BuildInstallReceiver.class);
                 PendingIntent pendingIntent = PendingIntent.getBroadcast(context, sessionId, callback,
                     PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -122,6 +133,11 @@ final class ApkInstaller {
                 }
             }
         }
+        if (privileged) {
+            return baseApk != null
+                ? "Installing base via Shizuku..."
+                : "Installing split via Shizuku...";
+        }
         if (baseApk != null) {
             return "Confirm base install in the system dialog...";
         }
@@ -130,7 +146,10 @@ final class ApkInstaller {
 
     static String install(Context context, File apk) throws Exception {
         ApkManifest.Info info = ApkManifest.read(apk);
-        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+        boolean privileged = ShizukuBridge.prepare(context);
+        PackageInstaller installer = privileged
+            ? ShizukuBridge.getPackageInstaller(context)
+            : context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL);
 
@@ -148,10 +167,13 @@ final class ApkInstaller {
                         + info.versionCode + " does not match installed version "
                         + installedVersion + ". Rebuild with the current app version.");
             }
-            params.setAppPackageName(context.getPackageName());
-            params.setDontKillApp(true);
+        }
+        if (privileged) {
+            ShizukuBridge.configurePrivilegedSession(
+                context, params, info.packageName, false);
         } else {
             params.setAppPackageName(info.packageName);
+            if (ownPackage) params.setDontKillApp(true);
         }
 
         int sessionId = installer.createSession(params);
@@ -159,6 +181,7 @@ final class ApkInstaller {
         try {
             PackageInstaller.Session session = installer.openSession(sessionId);
             try {
+                if (privileged) ShizukuBridge.wrapSession(session);
                 if (ownPackage) {
                     ApplicationInfo app = context.getApplicationInfo();
                     File baseFile = info.splitName == null
@@ -184,6 +207,7 @@ final class ApkInstaller {
                     writeEntry(session, apk, "base.apk");
                 }
 
+                if (privileged) ShizukuBridge.beforeCommit(info.packageName);
                 Intent callback = new Intent(context, BuildInstallReceiver.class);
                 PendingIntent pendingIntent = PendingIntent.getBroadcast(context, sessionId, callback,
                     PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -199,6 +223,12 @@ final class ApkInstaller {
                 } catch (Exception ignored) {
                 }
             }
+        }
+        if (privileged) {
+            if (info.splitName != null) return "Installing split via Shizuku...";
+            return ownPackage
+                ? "Installing base via Shizuku..."
+                : "Installing standalone app via Shizuku...";
         }
         if (info.splitName != null) {
             return "Confirm split install in the system dialog...";

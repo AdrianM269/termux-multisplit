@@ -1,8 +1,6 @@
 package com.termux.multisplit.feature_shizuku;
 
 import android.app.Activity;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -11,19 +9,19 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import com.termux.multisplit.ShizukuBridge;
 
 /**
- * Placeholder screen for the Shizuku split. The split declares
- * moe.shizuku.manager.permission.API_V23 in split_info.properties so the base manifest
- * gains it before this split is installed; the actual Shizuku binder integration comes later.
+ * Shizuku status and authorization screen. The privileged installer itself lives in the base
+ * app; this split exposes its status, permission request, and a shortcut to Shizuku Manager.
  */
 public final class ShizukuActivity extends Activity {
-    private static final String SHIZUKU_PACKAGE = "moe.shizuku.privileged.api";
-    private static final String SHIZUKU_PERMISSION =
-        "moe.shizuku.manager.permission.API_V23";
-
     private static final int TEXT = Color.parseColor("#F3F4F6");
     private static final int MUTED = Color.parseColor("#9CA3AF");
     private static final int SURFACE = Color.parseColor("#161616");
@@ -69,9 +67,13 @@ public final class ShizukuActivity extends Activity {
         page.addView(divider, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
 
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
         content.setPadding(dp(24), dp(24), dp(24), dp(24));
         content.setBackgroundColor(Color.BLACK);
 
@@ -82,6 +84,19 @@ public final class ShizukuActivity extends Activity {
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         heading.setGravity(Gravity.CENTER);
         content.addView(heading);
+
+        TextView description = new TextView(this);
+        description.setText("MultiSplit's base app includes the Shizuku installer bridge. "
+            + "Authorize it here when Shizuku is running to install package sets, splits, "
+            + "and downgrades directly without the separate Shizuku Package Installer app.");
+        description.setTextColor(MUTED);
+        description.setTextSize(13f);
+        description.setGravity(Gravity.CENTER);
+        description.setLineSpacing(0f, 1.15f);
+        LinearLayout.LayoutParams descriptionParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        descriptionParams.topMargin = dp(10);
+        content.addView(description, descriptionParams);
 
         statusView = new TextView(this);
         statusView.setTextColor(TEXT);
@@ -99,53 +114,105 @@ public final class ShizukuActivity extends Activity {
         statusParams.topMargin = dp(16);
         content.addView(statusView, statusParams);
 
+        LinearLayout.LayoutParams requestParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        requestParams.topMargin = dp(16);
+        Button request = new Button(this);
+        request.setText("Request Shizuku permission");
+        request.setAllCaps(false);
+        request.setTextColor(TEXT);
+        request.setTextSize(14f);
+        request.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable requestBg = new GradientDrawable();
+        requestBg.setColor(Color.parseColor("#252525"));
+        requestBg.setCornerRadius(dp(12));
+        requestBg.setStroke(dp(1), BORDER);
+        request.setBackground(requestBg);
+        if (Build.VERSION.SDK_INT >= 21) request.setStateListAnimator(null);
+        request.setOnClickListener(v -> requestPermission());
+        content.addView(request, requestParams);
+
+        LinearLayout.LayoutParams managerParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        managerParams.topMargin = dp(10);
+        Button manager = new Button(this);
+        manager.setText("Open Shizuku Manager");
+        manager.setAllCaps(false);
+        manager.setTextColor(TEXT);
+        manager.setTextSize(14f);
+        manager.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable managerBg = new GradientDrawable();
+        managerBg.setColor(Color.parseColor("#252525"));
+        managerBg.setCornerRadius(dp(12));
+        managerBg.setStroke(dp(1), BORDER);
+        manager.setBackground(managerBg);
+        if (Build.VERSION.SDK_INT >= 21) manager.setStateListAnimator(null);
+        manager.setOnClickListener(v -> {
+            if (!ShizukuBridge.openManager(this)) {
+                Toast.makeText(this, "Shizuku Manager is not installed.",
+                    Toast.LENGTH_LONG).show();
+            }
+        });
+        content.addView(manager, managerParams);
+
+        LinearLayout.LayoutParams refreshParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        refreshParams.topMargin = dp(10);
         Button refresh = new Button(this);
         refresh.setText("Refresh status");
         refresh.setAllCaps(false);
         refresh.setTextColor(TEXT);
         refresh.setTextSize(14f);
         refresh.setTypeface(Typeface.DEFAULT_BOLD);
-        GradientDrawable buttonBg = new GradientDrawable();
-        buttonBg.setColor(Color.parseColor("#252525"));
-        buttonBg.setCornerRadius(dp(12));
-        buttonBg.setStroke(dp(1), BORDER);
-        refresh.setBackground(buttonBg);
+        GradientDrawable refreshBg = new GradientDrawable();
+        refreshBg.setColor(Color.parseColor("#252525"));
+        refreshBg.setCornerRadius(dp(12));
+        refreshBg.setStroke(dp(1), BORDER);
+        refresh.setBackground(refreshBg);
         if (Build.VERSION.SDK_INT >= 21) refresh.setStateListAnimator(null);
-        refresh.setOnClickListener(v -> refreshStatus());
-        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        buttonParams.topMargin = dp(16);
-        content.addView(refresh, buttonParams);
+        refresh.setOnClickListener(v -> {
+            ShizukuBridge.refreshStatus(this);
+            refreshStatus();
+        });
+        content.addView(refresh, refreshParams);
 
-        page.addView(content, new LinearLayout.LayoutParams(
+        scroll.addView(content, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        page.addView(scroll, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(page);
+        ShizukuBridge.warmUp(getApplicationContext());
         refreshStatus();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        ShizukuBridge.warmUp(getApplicationContext());
         refreshStatus();
     }
 
-    private void refreshStatus() {
-        PackageManager pm = getPackageManager();
-        String managerStatus;
-        try {
-            PackageInfo info = pm.getPackageInfo(SHIZUKU_PACKAGE, 0);
-            managerStatus = "installed"
-                + (info.versionName == null ? "" : " (v" + info.versionName + ")");
-        } catch (PackageManager.NameNotFoundException exception) {
-            managerStatus = "not installed";
+    private void requestPermission() {
+        if (!ShizukuBridge.isManagerInstalled(this)) {
+            Toast.makeText(this, "Install Shizuku Manager first.", Toast.LENGTH_LONG).show();
+            return;
         }
-        boolean granted = Build.VERSION.SDK_INT < 23
-            || checkSelfPermission(SHIZUKU_PERMISSION) == PackageManager.PERMISSION_GRANTED;
-        statusView.setText(
-            "Shizuku Manager: " + managerStatus + "\n\n"
-                + "Base manifest permission:\n" + SHIZUKU_PERMISSION + "\n"
-                + (granted ? "Android grant: granted" : "Android grant: not granted yet")
-                + "\n\nShizuku API integration will be wired up here later.");
+        if (!ShizukuBridge.isBinderAlive()) {
+            Toast.makeText(this, "Start Shizuku in Shizuku Manager first.",
+                Toast.LENGTH_LONG).show();
+            return;
+        }
+        ShizukuBridge.requestPermission(ShizukuBridge.PERMISSION_REQUEST_CODE, granted -> {
+            Toast.makeText(this,
+                granted ? "Shizuku permission granted." : "Shizuku permission denied.",
+                Toast.LENGTH_LONG).show();
+            ShizukuBridge.refreshStatus(this);
+            refreshStatus();
+        });
+    }
+
+    private void refreshStatus() {
+        statusView.setText(ShizukuBridge.statusText(this));
     }
 
     private int dp(int value) {

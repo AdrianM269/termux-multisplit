@@ -28,10 +28,5 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
             android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar" />
-        <provider
-            android:name=".FileContentProvider"
-            android:authorities="com.termux.multisplit.filemanager"
-            android:exported="false"
-            android:grantUriPermissions="true" />
     </application>
 </manifest>

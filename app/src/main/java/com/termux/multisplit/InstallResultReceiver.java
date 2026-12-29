@@ -18,6 +18,14 @@ public class InstallResultReceiver extends BroadcastReceiver {
         if (message == null) message = "unknown";
 
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            int sessionId = intent.getIntExtra(
+                PackageInstaller.EXTRA_SESSION_ID, PackageInstaller.SessionInfo.INVALID_ID);
+            if (ShizukuBridge.isPrivilegedActive()
+                && ShizukuBridge.handlePendingUserAction(sessionId)) {
+                Toast.makeText(context, "Confirming privileged install...",
+                    Toast.LENGTH_SHORT).show();
+                return;
+            }
             Intent confirmIntent = null;
             if (Build.VERSION.SDK_INT >= 33) {
                 confirmIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);

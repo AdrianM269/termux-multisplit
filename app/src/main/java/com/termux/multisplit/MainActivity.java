@@ -43,6 +43,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.termux.multisplit.feature_file_manager.FileContentProvider;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -114,6 +116,7 @@ public final class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         setContentView(root);
+        ShizukuBridge.warmUp(getApplicationContext());
         rebuildUI();
     }
 
@@ -277,6 +280,10 @@ public final class MainActivity extends Activity {
         host.removeAllViews();
         if (selectedTab == TAB_TOOLS) {
             buildPermissionDashboard(host, textColor, mutedColor);
+            return;
+        }
+        if (selectedTab == TAB_SETTINGS) {
+            buildSettingsTab(host, textColor, mutedColor);
             return;
         }
         if (selectedTab != TAB_HOME) {
@@ -514,6 +521,130 @@ public final class MainActivity extends Activity {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
         host.addView(scroll, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void buildSettingsTab(FrameLayout host, int textColor, int mutedColor) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.BLACK);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(16), dp(14), dp(16), dp(24));
+        page.setBackgroundColor(Color.BLACK);
+
+        TextView heading = new TextView(this);
+        heading.setText("Settings");
+        heading.setTextColor(textColor);
+        heading.setTextSize(21f);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        page.addView(heading);
+
+        TextView section = new TextView(this);
+        section.setText("Shizuku privileged installer");
+        section.setTextColor(textColor);
+        section.setTextSize(16f);
+        section.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sectionParams.topMargin = dp(18);
+        page.addView(section, sectionParams);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("MultiSplit includes the Shizuku installer bridge directly, so it can "
+            + "install base updates, splits, removals, built APKs, and downgraded package sets "
+            + "through Shizuku without the separate Shizuku Package Installer app. When Shizuku "
+            + "is unavailable, MultiSplit falls back to the normal system installer.");
+        subtitle.setTextColor(mutedColor);
+        subtitle.setTextSize(13f);
+        subtitle.setLineSpacing(0f, 1.12f);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        subtitleParams.topMargin = dp(6);
+        page.addView(subtitle, subtitleParams);
+
+        TextView shizukuStatusView = new TextView(this);
+        shizukuStatusView.setText(ShizukuBridge.statusText(this));
+        shizukuStatusView.setTextColor(textColor);
+        shizukuStatusView.setTextSize(13f);
+        shizukuStatusView.setLineSpacing(0f, 1.15f);
+        shizukuStatusView.setPadding(dp(16), dp(16), dp(16), dp(16));
+        GradientDrawable card = new GradientDrawable();
+        card.setColor(Color.parseColor("#141414"));
+        card.setCornerRadius(dp(12));
+        card.setStroke(dp(1), Color.parseColor("#262626"));
+        shizukuStatusView.setBackground(card);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        statusParams.topMargin = dp(12);
+        page.addView(shizukuStatusView, statusParams);
+
+        LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonParams.topMargin = dp(10);
+        if (!ShizukuBridge.isPermissionGranted()) {
+            page.addView(makeRoundedButton(
+                "Request Shizuku permission",
+                Color.parseColor("#1A1A1A"), textColor, Color.parseColor("#262626"),
+                buttonParams, v -> requestShizukuPermissionFromSettings()), buttonParams);
+            buttonParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            buttonParams.topMargin = dp(10);
+        }
+        page.addView(makeRoundedButton(
+            "Open Shizuku Manager",
+            Color.parseColor("#1A1A1A"), textColor, Color.parseColor("#262626"),
+            buttonParams, v -> {
+                if (!ShizukuBridge.openManager(this)) {
+                    Toast.makeText(this, "Shizuku Manager is not installed.",
+                        Toast.LENGTH_LONG).show();
+                }
+            }), buttonParams);
+        buttonParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        buttonParams.topMargin = dp(10);
+        page.addView(makeRoundedButton(
+            "Refresh Shizuku status",
+            Color.parseColor("#1A1A1A"), textColor, Color.parseColor("#262626"),
+            buttonParams, v -> {
+                ShizukuBridge.refreshStatus(this);
+                rebuildUI();
+            }), buttonParams);
+
+        TextView credit = new TextView(this);
+        credit.setText("Shizuku binder bridge adapted from vvb2060/PackageInstaller "
+            + "(Apache License 2.0).");
+        credit.setTextColor(mutedColor);
+        credit.setTextSize(11f);
+        LinearLayout.LayoutParams creditParams = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        creditParams.topMargin = dp(14);
+        page.addView(credit, creditParams);
+
+        scroll.addView(page, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        host.addView(scroll, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void requestShizukuPermissionFromSettings() {
+        if (!ShizukuBridge.isManagerInstalled(this)) {
+            Toast.makeText(this, "Install Shizuku Manager first.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!ShizukuBridge.isBinderAlive()) {
+            Toast.makeText(this, "Start Shizuku in Shizuku Manager first.",
+                Toast.LENGTH_LONG).show();
+            return;
+        }
+        ShizukuBridge.requestPermission(ShizukuBridge.PERMISSION_REQUEST_CODE, granted -> {
+            Toast.makeText(this,
+                granted ? "Shizuku permission granted." : "Shizuku permission denied.",
+                Toast.LENGTH_LONG).show();
+            ShizukuBridge.refreshStatus(this);
+            rebuildUI();
+        });
     }
 
     private List<String> getBaseDeclaredPermissions() {
@@ -1084,7 +1215,7 @@ public final class MainActivity extends Activity {
                     }
                 }
             }
-            if (base == null) throw new IllegalArgumentException("Select a base APK and any feature APKs.");
+            if (base == null) throw new IllegalArgumentException("Select a base APK (and any updated split APKs).");
             long versionCode = base.manifest.versionCode;
             for (ApkFile apk : apks) {
                 if (apk.manifest.versionCode != versionCode) {
@@ -1095,22 +1226,43 @@ public final class MainActivity extends Activity {
             for (ApkFile apk : apks) {
                 if (apk != base) selectedSplits.add(apk);
             }
+            // Updating the base alone must keep installed splits; otherwise Android replaces the
+            // package set with base-only and removes every split.
+            List<ApkFile> preservedSplits =
+                getCompatibleInstalledSplits(splitNames, versionCode);
             List<String> missing = BaseRebuilder.missingPermissions(
                 apkFiles(selectedSplits), new HashSet<>(base.manifest.permissions));
             if (!missing.isEmpty()) {
                 showMissingPermissionsDialog(selectedSplits, missing, true);
                 return;
             }
-            long installedVersion = getVersionCode(getPackageManager().getPackageInfo(getPackageName(), 0));
-            if (versionCode < installedVersion) {
-                shareDowngradePackageSet(uris);
-                return;
+            List<String> preservedMissing = BaseRebuilder.missingPermissions(
+                apkFiles(preservedSplits), new HashSet<>(base.manifest.permissions));
+            if (!preservedMissing.isEmpty()) {
+                throw new IllegalArgumentException("Selected base is missing permissions required by "
+                    + "installed splits: " + TextUtils.join(", ", preservedMissing)
+                    + ". Select matching split APKs with the base or rebuild the base with those "
+                    + "permissions.");
             }
-
+            long installedVersion = getVersionCode(getPackageManager().getPackageInfo(getPackageName(), 0));
             List<ApkFile> ordered = new ArrayList<>();
             ordered.add(base);
-            for (ApkFile apk : apks) {
-                if (apk != base) ordered.add(apk);
+            ordered.addAll(preservedSplits);
+            ordered.addAll(selectedSplits);
+            if (versionCode < installedVersion) {
+                List<Uri> shareUris = new ArrayList<>(uris);
+                for (ApkFile split : preservedSplits) {
+                    shareUris.add(FileContentProvider.uriFor(split.file));
+                }
+                boolean ready = ShizukuBridge.prepare(this);
+                if (ready) {
+                    commitApkSetNow(ordered, "Installing downgraded package set...", true, true);
+                } else if (ShizukuBridge.isBinderAlive()) {
+                    showShizukuDowngradeDialog(ordered, shareUris);
+                } else {
+                    shareDowngradePackageSet(shareUris);
+                }
+                return;
             }
             commitApkSet(ordered, "Replacing package set...");
         } catch (Exception exception) {
@@ -1229,6 +1381,22 @@ public final class MainActivity extends Activity {
             }
         }
         return packageSet;
+    }
+
+    private List<ApkFile> getCompatibleInstalledSplits(Set<String> replacedSplits,
+                                                       long expectedVersionCode) throws Exception {
+        List<ApkFile> result = new ArrayList<>();
+        for (ApkFile installed : getInstalledSplitFiles(replacedSplits)) {
+            ApkManifest.Info manifest = ApkManifest.read(installed.file);
+            if (manifest.versionCode != expectedVersionCode) {
+                throw new IllegalArgumentException("Installed split " + installed.splitName
+                    + " has version code " + manifest.versionCode + ", but the selected base has "
+                    + expectedVersionCode + ". Select matching split APKs together with the base, "
+                    + "or remove the old split first.");
+            }
+            result.add(new ApkFile(installed.file, manifest, installed.splitName));
+        }
+        return result;
     }
 
     private File findInstalledSplitFile(String splitName) {
@@ -1518,16 +1686,99 @@ public final class MainActivity extends Activity {
         }, "base-permission-removal-rebuild").start();
     }
 
-    private void commitApkSet(List<ApkFile> packageSet, String message) throws Exception {
-        PackageInstaller installer = getPackageManager().getPackageInstaller();
+    private void commitApkSet(final List<ApkFile> packageSet, final String message) throws Exception {
+        boolean ready = ShizukuBridge.prepare(this);
+        if (!ready && ShizukuBridge.isBinderAlive() && ShizukuBridge.isManagerInstalled(this)
+            && !ShizukuBridge.isPermissionGranted()) {
+            showShizukuInstallChoiceDialog(packageSet, message);
+            return;
+        }
+        commitApkSetNow(packageSet, message, false, ready);
+    }
+
+    private void showShizukuInstallChoiceDialog(final List<ApkFile> packageSet,
+                                                final String message) {
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Shizuku permission required")
+            .setMessage("Shizuku is running but MultiSplit is not authorized yet.\n\n"
+                + "Authorize to install directly through Shizuku, or continue with the "
+                + "system installer confirmation.")
+            .setPositiveButton("Authorize", (dialog, which) ->
+                ShizukuBridge.requestPermission(ShizukuBridge.PERMISSION_REQUEST_CODE,
+                    granted -> {
+                        try {
+                            if (granted && ShizukuBridge.prepare(this)) {
+                                commitApkSetNow(packageSet, message, false, true);
+                            } else {
+                                if (!granted) {
+                                    Toast.makeText(this, "Shizuku permission denied; "
+                                        + "using system installer.", Toast.LENGTH_LONG).show();
+                                }
+                                commitApkSetNow(packageSet, message, false, false);
+                            }
+                        } catch (Exception exception) {
+                            showError("Install failed: ", exception);
+                        }
+                    }))
+            .setNegativeButton("System installer", (dialog, which) -> {
+                try {
+                    commitApkSetNow(packageSet, message, false, false);
+                } catch (Exception exception) {
+                    showError("Install failed: ", exception);
+                }
+            })
+            .setNeutralButton("Cancel", null)
+            .show();
+    }
+
+    private void showShizukuDowngradeDialog(final List<ApkFile> packageSet,
+                                            final List<Uri> uris) {
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Shizuku permission required")
+            .setMessage("Installing a downgraded package set needs Shizuku.\n\n"
+                + "Authorize MultiSplit in Shizuku Manager, or share the APKs with another "
+                + "installer.")
+            .setPositiveButton("Authorize", (dialog, which) ->
+                ShizukuBridge.requestPermission(ShizukuBridge.PERMISSION_REQUEST_CODE,
+                    granted -> {
+                        try {
+                            if (granted && ShizukuBridge.prepare(this)) {
+                                commitApkSetNow(packageSet,
+                                    "Installing downgraded package set...", true, true);
+                            } else {
+                                Toast.makeText(this, "Shizuku permission denied; "
+                                    + "sharing APKs instead.", Toast.LENGTH_LONG).show();
+                                shareDowngradePackageSet(uris);
+                            }
+                        } catch (Exception exception) {
+                            showError("Install failed: ", exception);
+                        }
+                    }))
+            .setNegativeButton("Share APKs", (dialog, which) ->
+                shareDowngradePackageSet(uris))
+            .setNeutralButton("Cancel", null)
+            .show();
+    }
+
+    private void commitApkSetNow(List<ApkFile> packageSet, String message,
+                                 boolean allowDowngrade, boolean privileged) throws Exception {
+        PackageInstaller installer = privileged
+            ? ShizukuBridge.getPackageInstaller(this)
+            : getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params =
             new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-        params.setAppPackageName(getPackageName());
-        params.setDontKillApp(true);
+        if (privileged) {
+            ShizukuBridge.configurePrivilegedSession(
+                this, params, getPackageName(), allowDowngrade);
+        } else {
+            params.setAppPackageName(getPackageName());
+            params.setDontKillApp(true);
+        }
         int sessionId = installer.createSession(params);
         PackageInstaller.Session session = null;
         try {
             session = installer.openSession(sessionId);
+            if (privileged) ShizukuBridge.wrapSession(session);
             Set<String> writtenSplits = new HashSet<>();
             boolean wroteBase = false;
             for (ApkFile apk : packageSet) {
@@ -1548,11 +1799,13 @@ public final class MainActivity extends Activity {
             }
             if (!wroteBase) throw new IllegalArgumentException("Package set does not contain a base APK.");
 
+            if (privileged) ShizukuBridge.beforeCommit(getPackageName());
             Intent callback = new Intent(this, InstallResultReceiver.class);
             PendingIntent pendingIntent = PendingIntent.getBroadcast(
                 this, sessionId, callback, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             session.commit(pendingIntent.getIntentSender());
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, message + (privileged ? " (Shizuku)" : ""),
+                Toast.LENGTH_LONG).show();
         } catch (Exception exception) {
             installer.abandonSession(sessionId);
             throw exception;
