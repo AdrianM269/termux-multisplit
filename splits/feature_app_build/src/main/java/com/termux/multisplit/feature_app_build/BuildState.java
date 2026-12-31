@@ -15,6 +15,7 @@ final class BuildState {
     private static final String KEY_OUTPUT = "output_path";
     private static final String KEY_LOG = "log";
     private static final String KEY_INSTALL_STATUS = "install_status";
+    private static final String KEY_OUTPUTS_SHOWN = "outputs_shown";
 
     static boolean running;
     static String status = "";
@@ -23,6 +24,8 @@ final class BuildState {
 
     static boolean installing;
     static String installStatus = "";
+    /** Whether the APK path lines are shown; a clear hides them until the next build. */
+    static boolean outputsShown = true;
 
     private static SharedPreferences prefs;
     private static boolean loaded;
@@ -42,6 +45,7 @@ final class BuildState {
                 outputPaths = splitOutputs(prefs.getString(KEY_OUTPUT, ""));
                 log = prefs.getString(KEY_LOG, "");
                 installStatus = prefs.getString(KEY_INSTALL_STATUS, "");
+                outputsShown = prefs.getBoolean(KEY_OUTPUTS_SHOWN, true);
             }
         }
     }
@@ -53,6 +57,7 @@ final class BuildState {
             .putString(KEY_OUTPUT, joinOutputs(outputPaths))
             .putString(KEY_LOG, log)
             .putString(KEY_INSTALL_STATUS, installStatus)
+            .putBoolean(KEY_OUTPUTS_SHOWN, outputsShown)
             .apply();
     }
 
@@ -99,6 +104,17 @@ final class BuildState {
         }
     }
 
+    /** Clears the displayed log, status and APK path lines; outputs stay for Install. */
+    static void clearLog() {
+        synchronized (LOCK) {
+            log = "";
+            status = "";
+            installStatus = "";
+            outputsShown = false;
+            saveLocked();
+        }
+    }
+
     static void finish(boolean success, String message, String output) {
         List<String> outputs = new ArrayList<>();
         if (output != null && !output.isEmpty()) outputs.add(output);
@@ -110,7 +126,14 @@ final class BuildState {
             running = false;
             status = message;
             outputPaths = outputs == null ? new ArrayList<>() : new ArrayList<>(outputs);
+            outputsShown = true;
             saveLocked();
+        }
+    }
+
+    static boolean areOutputsShown() {
+        synchronized (LOCK) {
+            return outputsShown;
         }
     }
 

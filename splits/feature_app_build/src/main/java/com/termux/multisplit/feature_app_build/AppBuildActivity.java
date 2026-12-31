@@ -273,32 +273,56 @@ public final class AppBuildActivity extends Activity {
         logPanelParams.topMargin = dp(8);
         content.addView(logPanel, logPanelParams);
 
-        TextView logTitle = new TextView(this);
-        logTitle.setText("Activity log");
-        logTitle.setTextColor(MUTED);
-        logTitle.setTextSize(11f);
-        logTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        logPanel.addView(logTitle);
+        // One compact header row so the log keeps the box's space: the live
+        // status (kept invisible while empty, so it still holds its width and the
+        // clear button stays pinned in the corner) and the tiny clear button in
+        // the top-right of the log box.
+        LinearLayout headerRow = new LinearLayout(this);
+        headerRow.setOrientation(LinearLayout.HORIZONTAL);
+        headerRow.setGravity(Gravity.CENTER_VERTICAL);
+        logPanel.addView(headerRow, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         statusView = new TextView(this);
         statusView.setTextColor(TEXT);
-        statusView.setTextSize(14f);
+        statusView.setTextSize(12f);
         statusView.setTypeface(Typeface.DEFAULT_BOLD);
-        statusView.setPadding(0, dp(4), 0, 0);
-        logPanel.addView(statusView);
+        statusView.setSingleLine(true);
+        statusView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        statusView.setPadding(0, 0, dp(8), 0);
+        statusView.setVisibility(View.INVISIBLE);
+        headerRow.addView(statusView, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView clearLogButton = new TextView(this);
+        clearLogButton.setText("\u2715");
+        clearLogButton.setTextColor(MUTED);
+        clearLogButton.setTextSize(12f);
+        clearLogButton.setTypeface(Typeface.DEFAULT_BOLD);
+        clearLogButton.setGravity(Gravity.CENTER);
+        clearLogButton.setPadding(dp(10), dp(2), dp(10), dp(2));
+        clearLogButton.setBackground(rounded(Color.TRANSPARENT, BORDER, 9, 1));
+        clearLogButton.setContentDescription("Clear log");
+        clearLogButton.setOnClickListener(v -> clearLog());
+        headerRow.addView(clearLogButton, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         outputView = new TextView(this);
         outputView.setTextColor(LINK);
         outputView.setTextSize(11f);
-        outputView.setMaxLines(2);
-        outputView.setEllipsize(TextUtils.TruncateAt.END);
-        outputView.setPadding(0, dp(4), 0, 0);
+        outputView.setSingleLine(true);
+        outputView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        outputView.setPadding(0, dp(3), 0, 0);
+        outputView.setVisibility(View.GONE);
         logPanel.addView(outputView);
 
         installStatusView = new TextView(this);
         installStatusView.setTextColor(LINK);
         installStatusView.setTextSize(11f);
-        installStatusView.setPadding(0, dp(3), 0, 0);
+        installStatusView.setSingleLine(true);
+        installStatusView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        installStatusView.setPadding(0, dp(2), 0, 0);
+        installStatusView.setVisibility(View.GONE);
         logPanel.addView(installStatusView);
 
         logScroll = new ScrollView(this);
@@ -690,6 +714,15 @@ public final class AppBuildActivity extends Activity {
         }, "app-build-install").start();
     }
 
+    private void clearLog() {
+        BuildState.clearLog();
+        lastLogShown = null;
+        lastStatusShown = null;
+        lastOutputShown = null;
+        lastInstallStatusShown = null;
+        refreshBuildState();
+    }
+
     private void refreshBuildState() {
         boolean running = BuildState.isRunning();
         boolean installing = BuildState.isInstalling();
@@ -710,6 +743,7 @@ public final class AppBuildActivity extends Activity {
         if (!status.equals(lastStatusShown)) {
             lastStatusShown = status;
             statusView.setText(status);
+            statusView.setVisibility(status.isEmpty() ? View.INVISIBLE : View.VISIBLE);
         }
 
         List<String> outputs = BuildState.getOutputPaths();
@@ -722,15 +756,22 @@ public final class AppBuildActivity extends Activity {
             }
         }
         String outputText = outputBuilder.toString();
+        if (!BuildState.areOutputsShown()) {
+            // Cleared: the APK path lines stay hidden until the next build.
+            outputText = "";
+        }
         if (!outputText.equals(lastOutputShown)) {
             lastOutputShown = outputText;
             outputView.setText(outputText);
+            outputView.setVisibility(outputText.isEmpty() ? View.GONE : View.VISIBLE);
         }
 
         String installStatus = BuildState.getInstallStatus();
         if (!installStatus.equals(lastInstallStatusShown)) {
             lastInstallStatusShown = installStatus;
             installStatusView.setText(installStatus);
+            installStatusView.setVisibility(installStatus.isEmpty()
+                ? View.GONE : View.VISIBLE);
         }
 
         String log = BuildState.getLog();

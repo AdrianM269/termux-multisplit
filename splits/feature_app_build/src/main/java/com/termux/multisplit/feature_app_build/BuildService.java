@@ -152,6 +152,7 @@ public final class BuildService extends Service {
             List<String> tasks = new ArrayList<>();
             List<File> expectedApks = new ArrayList<>();
             List<File> outputDirs = new ArrayList<>();
+            List<File> scriptSplits = new ArrayList<>();
             if (split) {
                 if (requestedSplits == null || requestedSplits.isEmpty()) {
                     throw new IllegalArgumentException("No split module selected.");
@@ -174,8 +175,14 @@ public final class BuildService extends Service {
                         throw new IllegalArgumentException(
                             "Split module has no build.gradle: " + moduleDir);
                     }
-                    String projectPath = ":" + splitDir.replace('/', ':').replace('\\', ':');
-                    tasks.add(projectPath + ":assembleDebug");
+                    File buildScript = new File(moduleDir, "build.sh");
+                    if (buildScript.isFile()) {
+                        // The split carries its own known-good recipe; run it verbatim.
+                        scriptSplits.add(moduleDir);
+                    } else {
+                        String projectPath = ":" + splitDir.replace('/', ':').replace('\\', ':');
+                        tasks.add(projectPath + ":assembleDebug");
+                    }
                     File outputDir = new File(moduleDir, "build/outputs/apk/debug");
                     outputDirs.add(outputDir);
                     expectedApks.add(new File(outputDir, moduleDir.getName() + "-debug.apk"));
@@ -204,35 +211,29 @@ public final class BuildService extends Service {
                     "No standalone signing key selected; using Gradle default debug signing.\n\n");
             }
 
-            List<String> command = buildCommand(repo, tasks, initScript);
-            StringBuilder printable = new StringBuilder();
-            for (String part : command) {
-                if (printable.length() > 0) printable.append(' ');
-                printable.append(part);
-            }
-            BuildState.appendLog("$ " + printable + "\n\n");
-            BuildState.appendLog("Working directory: " + repo + "\n\n");
-
-            ProcessBuilder processBuilder = new ProcessBuilder(command);
-            processBuilder.directory(repo);
-            processBuilder.redirectErrorStream(true);
-            configureEnvironment(processBuilder.environment(), signing);
-
-            currentProcess = processBuilder.start();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                    currentProcess.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    BuildState.appendLog(line + "\n");
+            if (!scriptSplits.isEmpty()) {
+                for (File moduleDir : scriptSplits) {
+                    List<String> recipe = new ArrayList<>();
+                    recipe.add(TERMUX_PREFIX + "/bin/bash");
+                    recipe.add(new File(moduleDir, "build.sh").getAbsolutePath());
+                    BuildState.appendLog(
+                        "Using split build recipe: " + moduleDir.getName() + "/build.sh\n\n");
+                    int recipeExit = runCommand(recipe, repo, signing);
+                    if (recipeExit != 0) {
+                        BuildState.finish(false, "Build failed ("
+                            + moduleDir.getName() + "/build.sh, exit " + recipeExit + ")", "");
+                        return;
+                    }
                 }
             }
-            int exit = currentProcess.waitFor();
-            currentProcess = null;
-            BuildState.appendLog("\nExit code: " + exit + "\n");
 
-            if (exit != 0) {
-                BuildState.finish(false, "Build failed (exit " + exit + ")", "");
-                return;
+            if (!tasks.isEmpty()) {
+                List<String> command = buildCommand(repo, tasks, initScript);
+                int exit = runCommand(command, repo, signing);
+                if (exit != 0) {
+                    BuildState.finish(false, "Build failed (exit " + exit + ")", "");
+                    return;
+                }
             }
 
             List<File> builtApks = new ArrayList<>();
@@ -271,6 +272,35 @@ public final class BuildService extends Service {
             stopForeground(true);
             stopSelf();
         }
+    }
+
+    private int runCommand(List<String> command, File cwd,
+                           SigningConfigStore.Config signing) throws Exception {
+        StringBuilder printable = new StringBuilder();
+        for (String part : command) {
+            if (printable.length() > 0) printable.append(' ');
+            printable.append(part);
+        }
+        BuildState.appendLog("$ " + printable + "\n\n");
+        BuildState.appendLog("Working directory: " + cwd + "\n\n");
+
+        ProcessBuilder processBuilder = new ProcessBuilder(command);
+        processBuilder.directory(cwd);
+        processBuilder.redirectErrorStream(true);
+        configureEnvironment(processBuilder.environment(), signing);
+
+        currentProcess = processBuilder.start();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                currentProcess.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                BuildState.appendLog(line + "\n");
+            }
+        }
+        int exit = currentProcess.waitFor();
+        currentProcess = null;
+        BuildState.appendLog("\nExit code: " + exit + "\n");
+        return exit;
     }
 
     private List<String> buildCommand(File repo, List<String> tasks, File initScript) {
